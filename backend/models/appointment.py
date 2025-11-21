@@ -1,7 +1,7 @@
 # Import Modules
 from datetime import datetime, timezone, timedelta
 import math
-from config import db
+from controllers.extensions import db
 
 # Appointment Model
 class Appointment(db.Model):

@@ -1,4 +1,4 @@
-from config import db
+from controllers.extensions import db
 from datetime import datetime, timezone
 
 #Patient Model

@@ -1,6 +1,6 @@
 # Import Modules
 from datetime import datetime, timezone, timedelta
-from config import db
+from controllers.extensions import db
 from appointment import Appointment
 
 # Doctor Profile Model
