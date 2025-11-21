@@ -20,7 +20,9 @@ class User(db.Model):
     # Relationships
     # Patient and appointments they booked
     patient_appointments = db.relationship('Reservation', backref='user', lazy=True, foreign_keys='Appointment.patient_id')
-
+    
+    is_blacklisted = db.Column(db.Boolean, default=False)
+    
     def __repr__(self):
         return f'<User {self.username}>'
     
@@ -35,3 +37,13 @@ class User(db.Model):
     def is_patient(self):
         """Check if user is staff"""
         return self.role == 'staff'
+    
+    def blacklist(self):
+        """Blocklist"""
+        self.is_blacklisted = True
+        db.session.commit()
+
+    def unblacklist(self):
+        """Unblacklist"""
+        self.is_blacklisted = False
+        db.session.commit()
