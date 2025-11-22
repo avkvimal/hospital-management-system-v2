@@ -4,20 +4,50 @@ __pycache__/
 *$py.class
 *.so
 .Python
+
+# Python virtual environments
 env/
 venv/
 ENV/
 env.bak/
 venv.bak/
 .venv/
-pip-log.txt
-pip-delete-this-directory.txt
 
 # Flask
 instance/
 .webassets-cache
 .pytest_cache/
 
-# Vue
-# SQLite
-# Redis cache files
+# Python environment/secret
+.env
+
+# Compiled files
+*.pyc
+*.pyo
+*.pyd
+
+# Database files (if using SQLite for dev)
+*.sqlite3
+*.db
+
+# Node.js/Frontend
+node_modules/
+package-lock.json
+yarn.lock
+
+# Build/output (Node & Python)
+dist/
+build/
+
+# Temp files
+npm-debug.log*
+
+# Logs & OS junk
+*.log
+*.DS_Store
+Thumbs.db
+
+# IDE/editor/project files
+.vscode/
+.idea/
+*.swp
