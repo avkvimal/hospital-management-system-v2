@@ -117,3 +117,8 @@ def cancel(self):
         self.status = 'cancelled'
         self.ended_at = db.func.now()
         db.session.commit()
+
+def cancel(self):
+    self.status = 'cancelled'
+    self.ended_at = db.func.now()
+    db.session.commit()
