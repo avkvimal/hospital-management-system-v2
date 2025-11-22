@@ -1,4 +1,3 @@
-from curses import wrapper
 from flask import Blueprint, request, jsonify, Config
 import jwt
 from controllers.extensions import db
@@ -39,7 +38,7 @@ def dashboard():
     })
 
 # Add new Doctor
-@admin_required.route('/api/admin/doctor', methods=['POST'])
+@admin_bp.route('/api/admin/doctor', methods=['POST'])
 @admin_required
 def add_doctor():
     data = request.get_json()
