@@ -122,3 +122,16 @@ def cancel(self):
     self.status = 'cancelled'
     self.ended_at = db.func.now()
     db.session.commit()
+
+@staticmethod
+def has_booking_conflict(doctor_profile_id, appointment_date, appointment_time):
+    #For preventing two appointments for the same doctor at same time
+    date = appointment_date
+    time = appointment_time
+    conflict = Appointment.query.filter_by(
+        doctor_profile_id=doctor_profile_id, 
+        appointment_date=date, 
+        appointment_time=time,
+        status='booked'
+    ).first()
+    return conflict is not None

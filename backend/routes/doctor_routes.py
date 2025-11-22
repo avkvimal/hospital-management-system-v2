@@ -100,3 +100,24 @@ def patient_history(patient_id):
             "notes": treatment.notes if treatment else "",
         })
     return jsonify(histories)
+
+@doctor_bp.route('/api/doctor/history', methods=['GET'])
+@doctor_required
+def appointment_history():
+    doctor_id = request.args.get('doctor_id')
+    appts = Appointment.query.filter_by(doctor_profile_id=doctor_id).order_by(Appointment.appointment_date.desc()).all()
+    results = []
+    for appt in appts:
+        patient = User.query.get(appt.patient_id)
+        treatment = Treatment.query.filter_by(appointment_id=appt.id).first()
+        results.append({
+            'appointment_id': appt.id,
+            'patient_name': patient.name if patient else '',
+            'date': appt.appointment_date.isoformat(),
+            'time': appt.appointment_time.strftime("%H:%M") if hasattr(appt.appointment_time, "strftime") else str(appt.appointment_time),
+            'status': appt.status,
+            'diagnosis': treatment.diagnosis if treatment else '',
+            'prescription': treatment.prescription if treatment else '',
+            'notes': treatment.notes if treatment else ''
+        })
+    return jsonify(results)

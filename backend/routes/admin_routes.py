@@ -2,8 +2,10 @@ from curses import wrapper
 from flask import Blueprint, request, jsonify, Config
 import jwt
 from controllers.extensions import db
-from models import User, DoctorProfile, Department, Appointment
+from models import User, DoctorProfile, Department, Appointment, Treatment
 from functools import wraps
+import csv
+from flask import Response
 
 
 admin_bp = Blueprint('admin_bp', __name__)
@@ -121,3 +123,51 @@ def search_patients():
     ).all()
     return jsonify([{"id": p.id, "name": p.name, "email": p.email, "mobile": p.mobile} for p in patients])
 
+@admin_bp.route('/api/admin/appointments/history', methods=['GET'])
+@admin_required
+def appointments_history():
+    appts = Appointment.query.order_by(Appointment.appointment_date.desc()).all()
+    results = []
+    for appt in appts:
+        doctor = DoctorProfile.query.get(appt.doctor_profile_id)
+        patient = User.query.get(appt.patient_id)
+        treatment = Treatment.query.filter_by(appointment_id=appt.id).first()
+        results.append({
+            'appointment_id': appt.id,
+            'appointment_code': getattr(appt, 'appointment_code', ''),
+            'patient_name': patient.name if patient else '',
+            'doctor_code': doctor.doctor_code if doctor else '',
+            'department': Department.query.get(doctor.department_id).name if doctor else '',
+            'date': appt.appointment_date.isoformat(),
+            'time': appt.appointment_time.strftime("%H:%M") if hasattr(appt.appointment_time, "strftime") else str(appt.appointment_time),
+            'status': appt.status,
+            'diagnosis': treatment.diagnosis if treatment else '',
+            'prescription': treatment.prescription if treatment else '',
+            'notes': treatment.notes if treatment else ''
+        })
+    return jsonify(results)
+
+@admin_bp.route('/api/admin/export/appointments/csv', methods=['GET'])
+@admin_required
+def export_appointments_csv():
+    appts = Appointment.query.all()
+    def generate():
+        data = csv.writer([])
+        yield ','.join(['ID', 'Patient', 'Doctor', 'Date', 'Time', 'Status', 'Diagnosis', 'Prescription', 'Notes']) + '\n'
+        for appt in appts:
+            doctor = DoctorProfile.query.get(appt.doctor_profile_id)
+            patient = User.query.get(appt.patient_id)
+            treatment = Treatment.query.filter_by(appointment_id=appt.id).first()
+            row = [
+                str(appt.id),
+                patient.name if patient else '',
+                doctor.doctor_code if doctor else '',
+                appt.appointment_date.isoformat(),
+                appt.appointment_time.strftime("%H:%M"),
+                appt.status,
+                treatment.diagnosis if treatment else '',
+                treatment.prescription if treatment else '',
+                treatment.notes if treatment else ''
+            ]
+            yield ','.join(row) + '\n'
+    return Response(generate(), mimetype='text/csv')
