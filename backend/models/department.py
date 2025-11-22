@@ -1,7 +1,7 @@
 # Import Modules
 from datetime import datetime, timezone, timedelta
 from controllers.extensions import db
-from doctor import DoctorProfile
+from .doctor import DoctorProfile
 
 # Department/ Specilization Model
 class Department(db.Model):
@@ -10,7 +10,7 @@ class Department(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     department_code = db.Column(db.String(20), unique=True, nullable=False)  # User-friendly ID
     name = db.Column(db.String(100), nullable=False)
-    description = db.Column(db.Text, mullable= True)
+    description = db.Column(db.Text, nullable= True)
     created_at = db.Column(db.DateTime, default=datetime.now(timezone.utc))
 
     # Relationships with doctors

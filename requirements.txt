@@ -2,3 +2,8 @@ Flask
 Flask-Cors
 PyJWT
 SQLAlchemy
+flask-sqlalchemy
+cerely
+redis
+flask-jwt-extended
+flask_mail

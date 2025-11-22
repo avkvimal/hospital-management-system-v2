@@ -108,3 +108,12 @@ class Appointment(db.Model):
         extra_blocks = math.ceil((minutes - 15) / 15)
         extra_fee = extra_blocks * (base_fee * 0.25)  # 25% of base per extra block
         return base_fee + extra_fee
+    def complete(self):
+        self.status = 'completed'
+        self.ended_at = db.func.now()
+        db.session.commit()
+
+def cancel(self):
+        self.status = 'cancelled'
+        self.ended_at = db.func.now()
+        db.session.commit()

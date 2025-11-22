@@ -2,7 +2,7 @@ from flask import Blueprint, request, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 import jwt
 from datetime import datetime, timedelta, timezone
-from config import Config
+from config import Configs
 from controllers.extensions import db
 from models import User
 
@@ -15,7 +15,7 @@ def encode_access_token(user):
         'sub': user.id,
         'role': user.role
     }
-    return jwt.encode(payload, Config.JWT_SECRET_KEY, algorithm='HS256')
+    return jwt.encode(payload, Configs.JWT_SECRET_KEY, algorithm='HS256')
 
 @auth_bp.route('/api/register', methods=['POST'])
 def register():

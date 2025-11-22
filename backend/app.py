@@ -1,4 +1,4 @@
-from models import User, DoctorProfile, PatientProfile, Department, Appointment, Treatment, Payment
+#from models import User, DoctorProfile, PatientProfile, Department, Appointment, Treatment, Payment
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_cors import CORS
@@ -8,7 +8,7 @@ from routes.auth_routes import auth_bp
 
 def create_app():
     app = Flask(__name__)
-    app.Config.from_object(Configs)
+    app.config.from_object(Configs)
     CORS(app)
     db.init_app(app)
     app.register_blueprint(auth_bp)

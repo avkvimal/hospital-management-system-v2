@@ -1,7 +1,7 @@
 # Import Modules
 from datetime import datetime, timezone, timedelta
 from controllers.extensions import db
-from appointment import Appointment
+from .appointment import Appointment
 
 # Doctor Profile Model
 class DoctorProfile(db.Model):
@@ -60,3 +60,7 @@ class DoctorProfile(db.Model):
             appt.ended_at = datetime.now(timezone.utc)
 
         db.session.delete(self)
+
+    def mark_available(self, is_available=True):
+        self.is_available = is_available
+        db.session.commit()
