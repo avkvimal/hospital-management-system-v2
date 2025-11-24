@@ -1,51 +1,102 @@
 from flask import Blueprint, request, jsonify
-from controllers.extensions import db
-from models import DoctorProfile, Appointment, Treatment, User
 from functools import wraps
+from datetime import datetime, timezone
+import jwt
+
+from config import Config
+from controllers.extensions import db
+
+#Import models
+from models import User, Doctor, Appointment, Treatment
 
 doctor_bp = Blueprint('doctor_bp', __name__)
 
 def doctor_required(fn):
     @wraps(fn)
     def decorated(*args, **kwargs):
-        # JWT verification & role check logic (see previous answers)
-        # Ensure 'role' == 'doctor', else return 403
+        token = request.headers.get("Authorization")
+        if not token:
+            return jsonify({'msg': 'Missing token'}), 401
+        try:
+            payload = jwt.decode(token, Config.JWT_SECRET_KEY, algorithms=['HS256'])
+            if payload['role'] != 'doctor':
+                return jsonify({'msg': 'Unauthorized access'}), 403
+            
+            # Store user_id in request for the helper function to use
+            request.current_user_id = payload['sub']
+            
+        except Exception:
+            return jsonify({'msg': 'Invalid token'}), 401
         return fn(*args, **kwargs)
     return decorated
 
-# Doctor dashboard: upcoming appointments (by day or week)
+def get_current_doctor():
+    """Helper to find the Doctor profile of the currently logged-in user"""
+    # Find the User ID from the Token
+    user_id = getattr(request, 'current_user_id', None)
+    
+    # Find the Doctor linked to this User
+    doctor = Doctor.query.filter_by(user_id=user_id).first()
+    return doctor
+
+# Doctor Dashboard
 @doctor_bp.route('/api/doctor/dashboard', methods=['GET'])
 @doctor_required
 def dashboard():
-    doctor_id = request.args.get('doctor_id')
-    appointments = Appointment.query.filter_by(doctor_profile_id=doctor_id, status='booked').order_by(Appointment.appointment_date.asc()).all()
+    doctor = get_current_doctor()
+    if not doctor:
+        return jsonify({'msg': 'Doctor profile not found'}), 404
+    
+    appointments = Appointment.query.filter_by(
+        doctor_id=doctor.id, 
+        status='booked'
+    ).order_by(Appointment.appointment_datetime.asc()).all()
+
     return jsonify([{
         "id": appt.id,
-        "patient_name": User.query.get(appt.patient_id).name,
-        "date": appt.appointment_date.isoformat(),
-        "time": appt.appointment_time.isoformat(),
+        "patient_id": appt.patient_id,
+        "patient_name": appt.patient_profile.user.name if appt.patient_profile else "Unknown",
+        "date": appt.appointment_datetime.strftime('%Y-%m-%d'),
+        "time": appt.appointment_datetime.strftime('%H:%M'),
         "status": appt.status
     } for appt in appointments])
 
-# Mark appointment as completed or cancelled
+# Update Status (Complete/Cancel)
 @doctor_bp.route('/api/doctor/appointment/<int:appointment_id>/status', methods=['PUT'])
 @doctor_required
 def update_appointment_status(appointment_id):
+    doctor = get_current_doctor()
     data = request.get_json()
-    appt = Appointment.query.get_or_404(appointment_id)
-    if data.get('status') in ['completed', 'cancelled']:
-        appt.status = data['status']
-        appt.ended_at = db.func.now()
-        db.session.commit()
-        return jsonify({'msg': f'Appointment {appt.status}'}), 200
-    return jsonify({'msg': 'Invalid status'}), 400
+    
+    # Security: Ensure this appointment belongs to this doctor
+    appt = Appointment.query.filter_by(id=appointment_id, doctor_id=doctor.id).first_or_404()
 
-# Enter/edit diagnosis and prescriptions
+    new_status = data.get('status')
+    if new_status == 'completed':
+        appt.complete() # Uses the method we wrote in Appointment model
+    elif new_status == 'cancelled':
+        appt.cancel()
+    else:
+        return jsonify({'msg': 'Invalid status'}), 400
+
+    return jsonify({'msg': f'Appointment {new_status}'}), 200
+
+# Add/Update Treatment
 @doctor_bp.route('/api/doctor/appointment/<int:appointment_id>/treatment', methods=['POST', 'PUT'])
 @doctor_required
 def update_treatment(appointment_id):
+    doctor = get_current_doctor()
+    
+    # Security Check
+    appt = Appointment.query.filter_by(id=appointment_id, doctor_id=doctor.id).first_or_404()
+    
     data = request.get_json()
-    if request.method == 'POST':
+    
+    # Check if treatment already exists
+    treatment = Treatment.query.filter_by(appointment_id=appointment_id).first()
+
+    if not treatment:
+        # Create New
         treatment = Treatment(
             appointment_id=appointment_id,
             diagnosis=data.get('diagnosis'),
@@ -53,71 +104,72 @@ def update_treatment(appointment_id):
             notes=data.get('notes')
         )
         db.session.add(treatment)
-        db.session.commit()
-        return jsonify({'msg': 'Treatment record added'}), 201
-    elif request.method == 'PUT':
-        treatment = Treatment.query.filter_by(appointment_id=appointment_id).first()
+        msg = 'Treatment record added'
+    else:
+        # Update Existing
         treatment.diagnosis = data.get('diagnosis', treatment.diagnosis)
         treatment.prescription = data.get('prescription', treatment.prescription)
         treatment.notes = data.get('notes', treatment.notes)
-        db.session.commit()
-        return jsonify({'msg': 'Treatment record updated'}), 200
+        msg = 'Treatment record updated'
 
-# Update own availability
+    db.session.commit()
+    return jsonify({'msg': msg}), (201 if msg == 'Treatment record added' else 200)
+
+# Availability & Patients
 @doctor_bp.route('/api/doctor/availability', methods=['PUT'])
 @doctor_required
 def set_availability():
-    doctor_id = request.json.get('doctor_id')
+    doctor = get_current_doctor() # Securely get ID from token
+    
     is_available = request.json.get('is_available')
-    doctor = DoctorProfile.query.get_or_404(doctor_id)
     doctor.is_available = bool(is_available)
     db.session.commit()
-    return jsonify({'msg': 'Availability updated'})
+    return jsonify({'msg': 'Availability updated', 'current_status': doctor.is_available})
 
-# List all assigned patients for doctor
 @doctor_bp.route('/api/doctor/patients', methods=['GET'])
 @doctor_required
 def assigned_patients():
-    doctor_id = request.args.get("doctor_id")
-    appointments = Appointment.query.filter_by(doctor_profile_id=doctor_id).all()
-    patient_ids = {appt.patient_id for appt in appointments if appt.status == 'booked'}
-    patients = [User.query.get(pid) for pid in patient_ids]
-    return jsonify([{"id": p.id, "name": p.name, "email": p.email} for p in patients])
-
-# Get full patient history for selected patient
-@doctor_bp.route('/api/doctor/patient/<int:patient_id>/history', methods=['GET'])
-@doctor_required
-def patient_history(patient_id):
-    appointments = Appointment.query.filter_by(patient_id=patient_id, doctor_profile_id=request.args.get('doctor_id')).all()
-    histories = []
+    doctor = get_current_doctor()
+    
+    appointments = Appointment.query.filter_by(doctor_id=doctor.id).all()
+    
+    # Use a set to ensure unique patients
+    unique_patients = {}
     for appt in appointments:
-        treatment = Treatment.query.filter_by(appointment_id=appt.id).first()
-        histories.append({
-            "appointment_id": appt.id,
-            "date": appt.appointment_date.isoformat(),
-            "diagnosis": treatment.diagnosis if treatment else "",
-            "prescription": treatment.prescription if treatment else "",
-            "notes": treatment.notes if treatment else "",
-        })
-    return jsonify(histories)
+        patient_user = User.query.get(appt.patient_id) 
+        if patient_user:
+            unique_patients[patient_user.id] = {
+                "id": patient_user.id,
+                "name": patient_user.name,
+                "email": patient_user.email,
+                "mobile": patient_user.mobile
+            }
+
+    return jsonify(list(unique_patients.values()))
 
 @doctor_bp.route('/api/doctor/history', methods=['GET'])
 @doctor_required
 def appointment_history():
-    doctor_id = request.args.get('doctor_id')
-    appts = Appointment.query.filter_by(doctor_profile_id=doctor_id).order_by(Appointment.appointment_date.desc()).all()
+    doctor = get_current_doctor()
+    
+    appts = Appointment.query.filter_by(doctor_id=doctor.id)\
+        .order_by(Appointment.appointment_datetime.desc()).all()
+    
     results = []
     for appt in appts:
-        patient = User.query.get(appt.patient_id)
-        treatment = Treatment.query.filter_by(appointment_id=appt.id).first()
+        # Safe navigation for relationships
+        pat_name = appt.patient_profile.user.name if appt.patient_profile else "Unknown"
+        
+        # Check for treatments (list access based on model)
+        treatment = appt.treatments[0] if appt.treatments else None
+
         results.append({
             'appointment_id': appt.id,
-            'patient_name': patient.name if patient else '',
-            'date': appt.appointment_date.isoformat(),
-            'time': appt.appointment_time.strftime("%H:%M") if hasattr(appt.appointment_time, "strftime") else str(appt.appointment_time),
+            'patient_name': pat_name,
+            'date': appt.appointment_datetime.strftime('%Y-%m-%d'),
+            'time': appt.appointment_datetime.strftime('%H:%M'),
             'status': appt.status,
             'diagnosis': treatment.diagnosis if treatment else '',
-            'prescription': treatment.prescription if treatment else '',
-            'notes': treatment.notes if treatment else ''
+            'prescription': treatment.prescription if treatment else ''
         })
     return jsonify(results)

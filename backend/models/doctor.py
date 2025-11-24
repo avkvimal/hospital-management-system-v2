@@ -1,66 +1,60 @@
-# Import Modules
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from controllers.extensions import db
-from .appointment import Appointment
 
-# Doctor Profile Model
-class DoctorProfile(db.Model):
-    """Doctor profile model for doctors in the hospital"""
+class Doctor(db.Model):
+    __tablename__ = 'doctors'
 
     id = db.Column(db.Integer, primary_key=True)
-    doctor_code = db.Column(db.String(20), unique=True, nullable=False)  # User-friendly doctor ID
-    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
-    department_id = db.Column(db.Integer, db.ForeignKey('department.id'), nullable=False)
+    doctor_code = db.Column(db.String(20), unique=True, nullable=False)
+    
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, unique=True)
+    
+    department_id = db.Column(db.Integer, db.ForeignKey('departments.id'), nullable=False)
 
     specialization = db.Column(db.String(100), nullable=False)
     qualifications = db.Column(db.String(200), nullable=True)
     experience_years = db.Column(db.Integer, default=0, nullable=False)
 
-    # Simple availability fields (can be extended to detailed schedule)
     is_available = db.Column(db.Boolean, default=True, nullable=False)
     consultation_fee = db.Column(db.Float, nullable=False, default=0.0)
-
-    created_at = db.Column(db.DateTime, default=datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     # Relationships
-    doctor_user = db.relationship('User', backref='doctor_profile', uselist=False)
     appointments = db.relationship(
         'Appointment',
-        backref='doctor_profile',
+        backref='doctor',
         lazy=True,
-        foreign_keys='Appointment.doctor_profile_id',
-        cascade='all, delete-orphan'
+        foreign_keys='Appointment.doctor_id' 
     )
 
     def __repr__(self):
-        return f'<DoctorProfile {self.doctor_code} - {self.specialization}>'
+        return f'<Doctor {self.doctor_code} - {self.specialization}>'
 
     def is_currently_available(self):
-        """Check if doctor is marked as currently available for booking"""
         return self.is_available
 
     def get_upcoming_appointments(self):
-        """Get all upcoming booked appointments for this doctor"""
+        from .appointment import Appointment
+        
         return Appointment.query.filter(
-            Appointment.doctor_profile_id == self.id,
+            Appointment.doctor_id == self.id,
             Appointment.status == 'booked',
             Appointment.appointment_datetime >= datetime.now(timezone.utc)
         ).all()
 
     def delete_with_cleanup(self):
-        """Delete doctor profile, ending or cancelling active appointments"""
+        from .appointment import Appointment
+        
+        """Soft delete logic or cancellation logic"""
         active_appointments = Appointment.query.filter(
-            Appointment.doctor_profile_id == self.id,
+            Appointment.doctor_id == self.id,
             Appointment.status.in_(['booked', 'in_progress'])
         ).all()
 
         for appt in active_appointments:
-            # Mark as cancelled or completed before deletion
             appt.status = 'cancelled'
-            appt.ended_at = datetime.now(timezone.utc)
-
-        db.session.delete(self)
-
-    def mark_available(self, is_available=True):
-        self.is_available = is_available
+            appt.notes = (appt.notes or "") + " [Auto-cancelled: Doctor removed]"
+            
+        
         db.session.commit()
+        db.session.delete(self)

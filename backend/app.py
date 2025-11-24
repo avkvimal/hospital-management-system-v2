@@ -1,41 +1,45 @@
-from flask import Flask
-from flask_sqlalchemy import SQLAlchemy
-from flask_cors import CORS
-from config import Configs
-from controllers.extensions import db
-from routes.auth_routes import auth_bp
-from routes.patient_routes import patient_bp
-from routes.doctor_routes import doctor_bp
-from routes.admin_routes import admin_bp
+from flask import Flask, jsonify, render_template
+from config import Config
+from utils.celery_utils import make_celery
+from controllers.extensions import db , mail, cors
+
+from routes import auth_bp, patient_bp, doctor_bp, admin_bp
 
 def create_app():
     app = Flask(__name__)
-    app.config.from_object(Configs)
-    CORS(app)
+    app.config.from_object(Config)
+
+    # Initialize Extensions
     db.init_app(app)
+    mail.init_app(app)
+    cors.init_app(app, resources={r"/*": {"origins": "*"}})
+
+    # Initialize Celery
+    app.extensions["celery"] = make_celery(app)
+
+    # Register Blueprints
     app.register_blueprint(auth_bp)
     app.register_blueprint(patient_bp)
     app.register_blueprint(doctor_bp)
     app.register_blueprint(admin_bp)
+
+    # CRITICAL: Create Database Tables if they don't exist
+    with app.app_context():
+        db.create_all()
+        print("Database tables created.")
+
     return app
 
 app = create_app()
+celery = app.extensions["celery"]
 
 @app.route('/')
 def home():
-    return '''
-    <html>
-      <head>
-        <title>Hospital Management System</title>
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
-      </head>
-      <body class="container mt-4">
-        <h1>Welcome to Hospital Management System</h1>
-        <p>This is the backend API server. Please access the application from the frontend at <a href="http://localhost:8080/">http://localhost:8080/</a>.<br>
-        For API endpoints, use proper tools or the frontend application.</p>
-      </body>
-    </html>
-    '''
+    return render_template('index.html')
+    
+@app.route('/api/test')
+def test_connection():
+    return jsonify({"message": "Backend is connected to Frontend!"})
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=True, port=5000)

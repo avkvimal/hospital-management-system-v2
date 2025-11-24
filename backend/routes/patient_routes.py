@@ -1,120 +1,170 @@
 from flask import Blueprint, request, jsonify
-from controllers.extensions import db
-from models import User, DoctorProfile, Department, Appointment, Treatment
 from functools import wraps
+from datetime import datetime
+import uuid
+import jwt
+
+from config import Config
+from controllers.extensions import db
+
+# FIXED: Import correct models
+from models import User, Doctor, Department, Appointment, Treatment
 
 patient_bp = Blueprint('patient_bp', __name__)
 
 def patient_required(fn):
     @wraps(fn)
     def decorated(*args, **kwargs):
-        # JWT verification & role check (see previous solutions)
-        # Ensure role == 'patient', else return 403
+        token = request.headers.get("Authorization")
+        if not token:
+            return jsonify({'msg': 'Missing token'}), 401
+        try:
+            payload = jwt.decode(token, Config.JWT_SECRET_KEY, algorithms=['HS256'])
+            if payload['role'] != 'patient':
+                return jsonify({'msg': 'Unauthorized'}), 403
+            
+            request.current_user_id = payload['sub']
+        except Exception:
+            return jsonify({'msg': 'Invalid token'}), 401
         return fn(*args, **kwargs)
     return decorated
 
-# Patient dashboard: show departments, upcoming appointments
+# Patient Dashboard
 @patient_bp.route('/api/patient/dashboard', methods=['GET'])
 @patient_required
 def dashboard():
-    user_id = request.args.get('user_id')
-    appointments = Appointment.query.filter_by(patient_id=user_id).order_by(Appointment.appointment_date.asc()).all()
+    user_id = request.current_user_id  # Secure ID
+    
+    # Get Appointments
+    appointments = Appointment.query.filter_by(patient_id=user_id)\
+        .order_by(Appointment.appointment_datetime.asc()).all()
+    
+    # Get Departments (for dropdowns)
     depts = Department.query.all()
+    
+    appt_list = []
+    for a in appointments:
+        # Use relationships to get doctor name without extra queries
+        doc_name = a.doctor.user.name if (a.doctor and a.doctor.user) else "Unknown"
+        dept_name = a.doctor.department.name if (a.doctor and a.doctor.department) else "Unknown"
+        
+        appt_list.append({
+            "id": a.id,
+            "doctor_name": doc_name,
+            "department": dept_name,
+            "date": a.appointment_datetime.strftime("%Y-%m-%d"),
+            "time": a.appointment_datetime.strftime("%H:%M"),
+            "status": a.status
+        })
+
     return jsonify({
         'departments': [{"id": d.id, "name": d.name} for d in depts],
-        'appointments': [{
-            "id": a.id,
-            "doctor_name": DoctorProfile.query.get(a.doctor_profile_id).doctor_code,
-            "department": Department.query.get(DoctorProfile.query.get(a.doctor_profile_id).department_id).name,
-            "date": a.appointment_date.isoformat(),
-            "time": a.appointment_time.strftime("%H:%M"),
-            "status": a.status
-        } for a in appointments]
+        'appointments': appt_list
     })
 
-# Search doctors by department, name, or specialization
+
+# Search Doctors (Optimized)
+
 @patient_bp.route('/api/patient/doctors/search', methods=['GET'])
 @patient_required
 def search_doctors():
     q = request.args.get('q', '')
     department_id = request.args.get('department_id')
-    query = DoctorProfile.query
+    
+    query = Doctor.query.join(User) # Join User to search by Name
+    
     if department_id:
-        query = query.filter_by(department_id=department_id)
+        query = query.filter(Doctor.department_id == department_id)
+    
     if q:
         query = query.filter(
-            (DoctorProfile.specialization.ilike(f"%{q}%")) | 
-            (DoctorProfile.doctor_code.ilike(f"%{q}%"))
+            (User.name.ilike(f"%{q}%")) |
+            (Doctor.specialization.ilike(f"%{q}%"))
         )
+    
     doctors = query.all()
     return jsonify([{
         "id": d.id,
-        "doctor_code": d.doctor_code,
+        "name": d.user.name, # Now we have the name!
         "specialization": d.specialization,
-        "is_available": d.is_available
+        "is_available": d.is_available,
+        "consultation_fee": d.consultation_fee
     } for d in doctors])
 
-# Book new appointment
+
+# Book Appointment (Date Fix)
+
 @patient_bp.route('/api/patient/appointment', methods=['POST'])
 @patient_required
 def book_appointment():
     data = request.get_json()
-    doctor_id = data['doctor_profile_id']
-    appt_date = data['appointment_date']
-    appt_time = data['appointment_time']
-    # Conflict prevention
-    if Appointment.has_booking_conflict(doctor_id, appt_date, appt_time):
-        return jsonify({'msg': 'This time slot is already booked for the doctor.'}), 400
+    user_id = request.current_user_id
+    
+    doctor_id = data.get('doctor_id')
+    
+    # Expecting ISO format "2023-10-30T10:30:00"
+    date_str = data.get('appointment_datetime') 
+    
+    try:
+        # Parse string to datetime object
+        appt_datetime = datetime.fromisoformat(date_str)
+    except ValueError:
+        return jsonify({'msg': 'Invalid date format. Use ISO format.'}), 400
+
+    # Conflict Check
+    if Appointment.has_conflict(doctor_id, appt_datetime):
+        return jsonify({'msg': 'This time slot is already booked.'}), 400
+
+    # Generate a random code
+    code = str(uuid.uuid4())[:8].upper()
+
     appointment = Appointment(
-        appointment_code=data.get("appointment_code"),
-        patient_id=data['patient_id'],
-        doctor_profile_id=doctor_id,
-        appointment_date=appt_date,
-        appointment_time=appt_time,
+        appointment_code=code,
+        patient_id=user_id,
+        doctor_id=doctor_id,
+        appointment_datetime=appt_datetime,
         reason=data.get('reason', ''),
         status='booked'
     )
+    
     db.session.add(appointment)
     db.session.commit()
-    return jsonify({'msg': 'Appointment booked', 'id': appointment.id})
+    return jsonify({'msg': 'Appointment booked successfully', 'id': appointment.id})
 
-# Cancel appointment
+
+# Cancel Appointment
 @patient_bp.route('/api/patient/appointment/<int:appointment_id>/cancel', methods=['PUT'])
 @patient_required
 def cancel_appointment(appointment_id):
-    appt = Appointment.query.get_or_404(appointment_id)
-    appt.status = 'cancelled'
-    appt.ended_at = db.func.now()
-    db.session.commit()
+    user_id = request.current_user_id
+    
+    # Security: Ensure patient owns this appointment
+    appt = Appointment.query.filter_by(id=appointment_id, patient_id=user_id).first_or_404()
+    
+    appt.cancel() # Uses model method
     return jsonify({'msg': 'Appointment cancelled'})
 
-# Patient profile update
-@patient_bp.route('/api/patient/profile', methods=['PUT'])
-@patient_required
-def update_profile():
-    user_id = request.json.get('user_id')
-    user = User.query.get_or_404(user_id)
-    # Allow updating name, mobile, address, etc.
-    for field in ['name', 'mobile', 'address', 'pin_code']:
-        if field in request.json:
-            setattr(user, field, request.json[field])
-    db.session.commit()
-    return jsonify({'msg': 'Profile updated'})
 
+# Medical History
 @patient_bp.route('/api/patient/history', methods=['GET'])
 @patient_required
 def appointment_history():
-    user_id = request.args.get('user_id')
-    appts = Appointment.query.filter_by(patient_id=user_id).order_by(Appointment.appointment_date.desc()).all()
+    user_id = request.current_user_id
+    
+    appts = Appointment.query.filter_by(patient_id=user_id)\
+        .order_by(Appointment.appointment_datetime.desc()).all()
+        
     results = []
     for appt in appts:
-        doctor = DoctorProfile.query.get(appt.doctor_profile_id)
-        treatment = Treatment.query.filter_by(appointment_id=appt.id).first()
+        doc_name = appt.doctor.user.name if appt.doctor else "Unknown"
+        
+        # Safe access to treatment
+        treatment = appt.treatments[0] if appt.treatments else None
+        
         results.append({
             'id': appt.id,
-            'doctor': doctor.doctor_code if doctor else '',
-            'date': appt.appointment_date.isoformat(),
-            'time': appt.appointment_time.strftime("%H:%M"),
+            'doctor': doc_name,
+            'date': appt.appointment_datetime.strftime("%Y-%m-%d"),
             'status': appt.status,
             'diagnosis': treatment.diagnosis if treatment else '',
             'prescription': treatment.prescription if treatment else '',
