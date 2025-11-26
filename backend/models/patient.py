@@ -24,7 +24,8 @@ class PatientProfile(db.Model):
         'Appointment',
         backref='patient_profile', # Access patient from appointment via appt.patient_profile
         lazy=True,
-        foreign_keys='Appointment.patient_id'
+        foreign_keys='Appointment.patient_id',
+        cascade="all, delete-orphan"
     )
 
     def __repr__(self):

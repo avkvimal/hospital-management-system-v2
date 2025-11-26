@@ -2,7 +2,9 @@
   <div class="container-fluid py-4">
     
     <div class="d-flex justify-content-between align-items-center mb-4">
-      <h2 class="text-primary"><i class="bi bi-heart-pulse-fill"></i> Doctor Dashboard</h2>
+      <h2 class="text-primary">
+        <i class="bi bi-heart-pulse-fill"></i> Welcome <span> {{ $store.state.name || 'doctor' }}</span>!
+      </h2>
       
       <div class="card shadow-sm border-0">
         <div class="card-body py-2 px-3 d-flex align-items-center">
@@ -49,7 +51,7 @@
                     <td>{{ appt.patient_name }}</td>
                     <td><span class="badge bg-warning text-dark">{{ appt.status }}</span></td>
                     <td>
-                      <button class="btn btn-sm btn-info me-2 text-white" @click="viewPatientHistory(appt.id)">
+                      <<button class="btn btn-sm btn-info me-2 text-white" @click="viewPatientHistory(appt.patient_id)">
                         <i class="bi bi-clock-history"></i> History
                       </button>
                       <button class="btn btn-sm btn-success me-2" @click="openTreatmentModal(appt)">
@@ -220,15 +222,23 @@ export default {
       }
     },
 
-    // 5. View History
-    async viewPatientHistory(appointmentId) {
-
-      const appt = this.appointments.find(a => a.id === appointmentId);
-      
+    // 5. View History 
+    async viewPatientHistory(patientId) {
       try {
-         alert("Feature: To view history, ensure dashboard API returns patient_id");
-         
-      } catch (err) { console.error(err); }
+        const res = await axios.get(`http://127.0.0.1:5000/api/doctor/patient/${patientId}/history`, {
+          headers: { Authorization: this.$store.state.token }
+        });
+        
+        this.patientHistory = res.data;
+
+        // Open the Modal
+        const modal = new Modal(document.getElementById('historyModal'));
+        modal.show();
+
+      } catch (err) {
+        console.error(err);
+        alert("Failed to load history. Does the backend route exist?");
+      }
     },
 
     async cancelAppointment(id) {

@@ -16,15 +16,37 @@ admin_bp = Blueprint('admin_bp', __name__)
 def admin_required(fn):
     @wraps(fn)
     def decorated(*args, **kwargs):
-        token = request.headers.get("Authorization", None) # FIXED: Removed extra '
+        token = request.headers.get("Authorization", None)
+        
+        # 1. Check if token exists
         if not token:
+            print("Access Denied: No Token Provided") # Debug Print
             return jsonify({'msg': 'Missing token'}), 401
+        
+        # 2. Clean Token (Remove 'Bearer ' if present)
+        if token.startswith('Bearer '):
+            token = token.split(" ")[1]
+
         try:
+            # 3. Decode Token
             payload = jwt.decode(token, Config.JWT_SECRET_KEY, algorithms=['HS256'])
+            
+            # 4. Check Role
             if payload['role'] != 'admin':
-                return jsonify({'msg': 'Unauthorized'}), 403
+                print(f"Access Denied: Role is {payload['role']}, expected 'admin'") # Debug Print
+                return jsonify({'msg': 'Unauthorized: Admins only'}), 403
+                
+        except jwt.ExpiredSignatureError:
+            print("Access Denied: Token Expired")
+            return jsonify({'msg': 'Token has expired'}), 401
+        except jwt.InvalidTokenError as e:
+            print(f"Access Denied: Invalid Token - {str(e)}")
+            print(f"Received Token: {token}") # Print the token to check format
+            return jsonify({'msg': 'Invalid token'}), 401
         except Exception as e:
-            return jsonify({'msg': 'Invalid token', 'error': str(e)}), 401
+            print(f"Access Denied: Server Error - {str(e)}")
+            return jsonify({'msg': 'Token Error', 'error': str(e)}), 401
+            
         return fn(*args, **kwargs)
     return decorated
 
@@ -76,7 +98,7 @@ def add_doctor():
             specialization=data['specialization'],
             qualifications=data.get('qualifications'),
             experience_years=data.get('experience_years', 0),
-            consultation_fee=data.get('consultation_fee', 0.0)
+            consultation_fee=data.get('consultation_fee', 500.0)
         )
         db.session.add(doctor)
         db.session.commit()
@@ -85,19 +107,41 @@ def add_doctor():
         db.session.rollback()
         return jsonify({'msg': 'Error adding doctor', 'error': str(e)}), 500
 
-# Update Doctor
+# Edit Doctor
 @admin_bp.route('/api/admin/doctor/<int:doctor_id>', methods=['PUT'])
 @admin_required
 def update_doctor(doctor_id):
     doctor = Doctor.query.get_or_404(doctor_id)
+    user = User.query.get(doctor.user_id)
     data = request.get_json()
-    
+
+    # Update User fields
+    user.name = data.get('name', user.name)
+    user.mobile = data.get('mobile', user.mobile)
+    user.email = data.get('email', user.email)
+
     doctor.specialization = data.get('specialization', doctor.specialization)
     doctor.experience_years = data.get('experience_years', doctor.experience_years)
     doctor.consultation_fee = data.get('consultation_fee', doctor.consultation_fee)
     
     db.session.commit()
-    return jsonify({'msg': 'Doctor updated'}), 200
+    return jsonify({'msg': 'Doctor updated successfully'}), 200
+
+# Edit Patient
+@admin_bp.route('/api/admin/patient/<int:id>', methods=['PUT'])
+@admin_required
+def update_patient(id):
+    from models.patient import PatientProfile
+    patient_profile = PatientProfile.query.get_or_404(id)
+    user = User.query.get(patient_profile.user_id)
+    data = request.get_json()
+
+    user.name = data.get('name', user.name)
+    user.mobile = data.get('mobile', user.mobile)
+    user.email = data.get('email', user.email)
+    
+    db.session.commit()
+    return jsonify({'msg': 'Patient updated successfully'})
 
 # Remove Doctor
 @admin_bp.route('/api/admin/doctor/<int:doctor_id>', methods=['DELETE'])
@@ -116,6 +160,19 @@ def remove_doctor(doctor_id):
         db.session.rollback()
         return jsonify({'msg': 'Cannot delete doctor (likely has active appointments)'}), 400
 
+@admin_bp.route('/api/admin/patient/<int:id>', methods=['DELETE'])
+@admin_required
+def remove_patient(id):
+    # Assuming ID passed is PatientProfile ID
+    from models.patient import PatientProfile
+    profile = PatientProfile.query.get_or_404(id)
+    user = User.query.get(profile.user_id)
+    db.session.delete(profile)
+    db.session.delete(user)
+    db.session.commit()
+    return jsonify({'msg': 'Deleted'})
+
+# Search Doctor
 @admin_bp.route('/api/admin/doctors/search', methods=['GET'])
 @admin_required
 def search_doctors():
@@ -128,12 +185,40 @@ def search_doctors():
     ).all()
     
     return jsonify([{
-        "id": d.id, 
-        "name": d.user.name, 
-        "code": d.doctor_code, 
-        "specialization": d.specialization
-    } for d in doctors])
+            "id": d.id, 
+            "user_id": d.user_id,
+            "name": d.user.name, 
+            "mobile": d.user.mobile,
+            "email": d.user.email,
+            "code": d.doctor_code, 
+            "specialization": d.specialization,
+            "consultation_fee": d.consultation_fee,
+            "is_blacklisted": d.user.is_blacklisted
+        } for d in doctors])
 
+# Search Patient
+@admin_bp.route('/api/admin/patients/search', methods=['GET'])
+@admin_required
+def search_patients():
+    q = request.args.get('q', '')
+    # Join with PatientProfile to get the correct ID reference
+    from models.patient import PatientProfile
+    query = PatientProfile.query.join(User)
+    
+    if q:
+        query = query.filter((User.name.ilike(f"%{q}%")) | (User.mobile.ilike(f"%{q}%")))
+        
+    patients = query.all()
+    return jsonify([{
+        "id": p.id, # Patient Profile ID
+        "user_id": p.user_id, # User ID for blacklist
+        "name": p.user.name, 
+        "email": p.user.email, 
+        "mobile": p.user.mobile,
+        "is_blacklisted": p.user.is_blacklisted
+    } for p in patients])
+
+# Appointment History
 @admin_bp.route('/api/admin/appointments/history', methods=['GET'])
 @admin_required
 def appointments_history():
@@ -160,3 +245,13 @@ def appointments_history():
             'prescription': treatment.prescription if treatment else ''
         })
     return jsonify(results)
+
+# TOGGLE BLACKLIST (BLOCK/UNBLOCK
+@admin_bp.route('/api/admin/user/<int:user_id>/blacklist', methods=['PUT'])
+@admin_required
+def toggle_blacklist(user_id):
+    user = User.query.get_or_404(user_id)
+    user.is_blacklisted = not user.is_blacklisted # Toggle True/False
+    db.session.commit()
+    status = "blocked" if user.is_blacklisted else "active"
+    return jsonify({'msg': f'User is now {status}', 'is_blacklisted': user.is_blacklisted})

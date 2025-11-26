@@ -25,7 +25,7 @@ class User(db.Model):
 
     # Relationships (Linking to specific roles)
     doctor_profile = db.relationship('Doctor', backref='user', uselist=False)
-    patient_profile = db.relationship('Patient', backref='user', uselist=False)
+    patient_profile = db.relationship('PatientProfile', backref='user', uselist=False)
 
     def __repr__(self):
         return f'<User {self.username} - {self.role}>'

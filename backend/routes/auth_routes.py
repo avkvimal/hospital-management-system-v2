@@ -13,7 +13,7 @@ def encode_access_token(user):
     payload = {
         'exp': datetime.now(timezone.utc) + timedelta(hours=24),
         'iat': datetime.now(timezone.utc),
-        'sub': user.id,
+        'sub': str(user.id),
         'role': user.role
     }
     return jwt.encode(payload, Config.JWT_SECRET_KEY, algorithm='HS256')
@@ -89,7 +89,8 @@ def login():
             'token': token, 
             'role': user.role,
             'user_id': user.id,
-            'username': user.username
+            'username': user.username,
+            'name': user.name
         }), 200
     
     return jsonify({'msg': 'Invalid credentials'}), 401

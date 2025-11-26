@@ -7,7 +7,8 @@ export default createStore({
     token: localStorage.getItem('token') || '',
     role: localStorage.getItem('role') || '',
     user_id: localStorage.getItem('user_id') || '',
-    username: localStorage.getItem('username') || ''
+    username: localStorage.getItem('username') || '',
+    name: localStorage.getItem('name') || ''
   },
 
   // 2. Getters: Helper functions to access state
@@ -25,6 +26,7 @@ export default createStore({
       state.role = payload.role
       state.user_id = payload.user_id
       state.username = payload.username
+      state.name = payload.name
       state.status = 'success'
     },
     auth_error(state) {
@@ -54,7 +56,8 @@ export default createStore({
             token: res.data.token,
             role: res.data.role,
             user_id: res.data.user_id,
-            username: res.data.username
+            username: res.data.username,
+            name: res.data.name
         }
 
         // Save to LocalStorage (so data persists on refresh)
@@ -62,6 +65,7 @@ export default createStore({
         localStorage.setItem('role', payload.role)
         localStorage.setItem('user_id', payload.user_id)
         localStorage.setItem('username', payload.username)
+        localStorage.setItem('name', payload.name)
 
         // Update State
         commit('auth_success', payload)

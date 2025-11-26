@@ -24,7 +24,8 @@ class Doctor(db.Model):
         'Appointment',
         backref='doctor',
         lazy=True,
-        foreign_keys='Appointment.doctor_id' 
+        foreign_keys='Appointment.doctor_id',
+        cascade="all, delete-orphan" 
     )
 
     def __repr__(self):

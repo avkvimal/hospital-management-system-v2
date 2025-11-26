@@ -9,7 +9,7 @@ class Appointment(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     appointment_code = db.Column(db.String(20), unique=True, nullable=False)
 
-    patient_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    patient_id = db.Column(db.Integer, db.ForeignKey('patients.id'), nullable=False)
     doctor_id = db.Column(db.Integer, db.ForeignKey('doctors.id'), nullable=False)
 
     appointment_datetime = db.Column(db.DateTime, nullable=False)

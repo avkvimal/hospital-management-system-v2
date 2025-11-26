@@ -7,8 +7,7 @@ import jwt
 from config import Config
 from controllers.extensions import db
 
-# FIXED: Import correct models
-from models import User, Doctor, Department, Appointment, Treatment
+from models import User, Doctor, Department, Appointment, Treatment, PatientProfile
 
 patient_bp = Blueprint('patient_bp', __name__)
 
@@ -100,6 +99,10 @@ def book_appointment():
     data = request.get_json()
     user_id = request.current_user_id
     
+    patient_profile = PatientProfile.query.filter_by(user_id=user_id).first()
+    if not patient_profile:
+        return jsonify({'msg': 'Patient profile not found'}), 404
+
     doctor_id = data.get('doctor_id')
     
     # Expecting ISO format "2023-10-30T10:30:00"
@@ -120,7 +123,7 @@ def book_appointment():
 
     appointment = Appointment(
         appointment_code=code,
-        patient_id=user_id,
+        patient_id=patient_profile.id,
         doctor_id=doctor_id,
         appointment_datetime=appt_datetime,
         reason=data.get('reason', ''),

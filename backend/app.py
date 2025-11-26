@@ -1,9 +1,10 @@
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify
 from config import Config
 from utils.celery_utils import make_celery
 from controllers.extensions import db , mail, cors
 
 from routes import auth_bp, patient_bp, doctor_bp, admin_bp
+from models import User, Doctor, PatientProfile
 
 def create_app():
     app = Flask(__name__)
@@ -35,7 +36,10 @@ celery = app.extensions["celery"]
 
 @app.route('/')
 def home():
-    return render_template('index.html')
+    return jsonify({
+        "message": "Hospital Management System API is Running", 
+        "status": "Active"
+    })
     
 @app.route('/api/test')
 def test_connection():
