@@ -6,21 +6,11 @@
         <i class="bi bi-heart-pulse-fill"></i> Welcome <span> {{ $store.state.name || 'doctor' }}</span>!
       </h2>
       
-      <div class="card shadow-sm border-0">
+      <div class="card border-0">
         <div class="card-body py-2 px-3 d-flex align-items-center">
-          <span class="me-2 fw-bold">Status:</span>
-          <div class="form-check form-switch mb-0">
-            <input 
-              class="form-check-input" 
-              type="checkbox" 
-              id="availabilitySwitch"
-              v-model="isAvailable" 
-              @change="toggleAvailability"
-            >
-            <label class="form-check-label" for="availabilitySwitch">
-              {{ isAvailable ? 'Available for Booking' : 'Not Available' }}
-            </label>
-          </div>
+          <button class="btn btn-outline-success" @click="openAvailabilityModal">
+            <i class="bi bi-calendar-check"></i> Manage Availability (7 Days)
+          </button>
         </div>
       </div>
     </div>
@@ -55,7 +45,7 @@
                         <i class="bi bi-clock-history"></i> History
                       </button>
                       <button class="btn btn-sm btn-success me-2" @click="openTreatmentModal(appt)">
-                        <i class="bi bi-stethoscope"></i> Attend
+                        <i class="bi bi-stethoscope"></i> Update
                       </button>
                       <button class="btn btn-sm btn-outline-danger" @click="cancelAppointment(appt.id)">
                         <i class="bi bi-x-circle"></i> Cancel
@@ -69,6 +59,35 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="col-12 md-5">
+        <div class="card shadow">
+          <div class="card-header bg-primary text-white">
+            <div class="col-md-5 mb-4">
+              <h5 class="mb-0">Assigned Patients</h5>
+            </div>
+            <div class="card-body">
+              <ul class="list-group list-group-flush">
+                <li class="list-group-item d-flex justify-content-between align-items-center" 
+                    v-for="patient in assignedPatients" :key="patient.id">
+                  <div>
+                    <h6 class="mb-0">{{ patient.name }}</h6>
+                    <small class="text-muted">{{ patient.email }}</small>
+                  </div>
+                  <button class="btn btn-sm btn-info text-white" @click="viewPatientHistory(patient.id)">
+                    <i class="bi bi-eye"></i> View
+                  </button>
+                </li>
+                <li v-if="assignedPatients.length === 0" class="list-group-item text-center text-muted">
+                  No assigned patients found.
+                </li>
+              </ul>
             </div>
           </div>
         </div>
@@ -153,11 +172,17 @@ export default {
     return {
       appointments: [],
       isAvailable: true,
+      assignedPatients: [],
       patientHistory: [],
+
+      // Availability Date
+      availabilityShedule: [],
       
       // Treatment Modal Data
       currentAppt: {}, 
       treatmentForm: {
+        visit_type: 'In-person',
+        test_done: '',
         diagnosis: '',
         prescription: '',
         notes: ''
@@ -176,25 +201,49 @@ export default {
       } catch (err) { console.error("Error loading dashboard", err); }
     },
 
-    // 2. Toggle Availability
-    async toggleAvailability() {
-      try {
-        await axios.put('http://127.0.0.1:5000/api/doctor/availability', 
-          { is_available: this.isAvailable },
-          { headers: { Authorization: this.$store.state.token } }
-        );
-      } catch (err) { alert("Failed to update status"); }
+    // 2. Open Availability Modal & Generate Dates
+    openAvailabilityModal() {
+      // If schedule is empty, generate next 7 days
+      if(this.availabilitySchedule.length === 0) {
+        const today = new Date();
+        for(let i=0; i<7; i++) {
+          const d = new Date(today);
+          d.setDate(today.getDate() + i);
+          this.availabilitySchedule.push({
+            date: d.toISOString().split('T')[0], // YYYY-MM-DD
+            date_label: d.toLocaleDateString('en-GB', {day: 'numeric', month: 'short'}), // 21 Nov
+            morning: true, // Default
+            evening: true
+          });
+        }
+      }
+      const modal = new Modal(document.getElementById('availabilityModal'));
+      modal.show();
     },
 
-    // Open Treatment Modal
+    // 3. Save Availability
+    async saveAvailability() {
+      try {
+        await axios.post('http://127.0.0.1:5000/api/doctor/availability', 
+          { schedule: this.availabilitySchedule },
+          { headers: { Authorization: this.$store.state.token } }
+        );
+        const modalElement = document.getElementById('availabilityModal');
+        const modalInstance = Modal.getInstance(modalElement);
+        modalInstance.hide();
+        alert("Schedule updated successfully!");
+      } catch (err) { alert("Failed to save schedule"); }
+    },
+
+    // 4. Open Treatment Modal
     openTreatmentModal(appt) {
       this.currentAppt = appt;
-      this.treatmentForm = { diagnosis: '', prescription: '', notes: '' }; // Reset form
+      this.treatmentForm = { visit_type: 'In-person', test_done:'', diagnosis: '', prescription: '', notes: '' }; // Reset form
       const modal = new Modal(document.getElementById('treatmentModal'));
       modal.show();
     },
 
-    // Submit Treatment & Complete
+    // 5. Submit Treatment & Complete
     async submitTreatment() {
       try {
         // Step A: Save Treatment Data
@@ -222,7 +271,7 @@ export default {
       }
     },
 
-    // 5. View History 
+    // 6. View History 
     async viewPatientHistory(patientId) {
       try {
         const res = await axios.get(`http://127.0.0.1:5000/api/doctor/patient/${patientId}/history`, {

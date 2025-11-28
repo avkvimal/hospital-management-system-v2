@@ -82,11 +82,11 @@ def seed_database():
         # 5. Appointments (Creating History & Upcoming)
         today = datetime.now(timezone.utc)
         
-        # A. UPCOMING: Tony Stark -> Dr. Strange (Neurology)
+        # A. UPCOMING: Tony Stark -> Dr. Joe (Cardiology)
         a1 = Appointment(
             appointment_code='APP-001',
             patient_id=pat_objs[0].id,
-            doctor_id=doc_objs[1].id, # Dr. Strange
+            doctor_id=doc_objs[0].id, # Dr. Joe
             appointment_datetime=today + timedelta(days=2),
             status='booked',
             reason='Headaches'
@@ -124,6 +124,51 @@ def seed_database():
             reason='Mission conflict'
         )
         db.session.add(a3)
+
+        tony_history_data = [
+            {
+                "days_ago": 30, # Visit 1 (Oldest)
+                "diagnosis": "Abnormal Heartbeats",
+                "prescription": "exercise daily Medicine 1",
+                "notes": "Test Done: ECG. Visit Type: In-person"
+            },
+            {
+                "days_ago": 15, # Visit 2
+                "diagnosis": "Abnormal Heartbeats",
+                "prescription": "exercise daily Medicine 2",
+                "notes": "Test Done: ECG. Visit Type: In-person"
+            },
+            {
+                "days_ago": 5, # Visit 3 (Recent)
+                "diagnosis": "normal Heartbeats",
+                "prescription": "cont. exercise Medicine 3",
+                "notes": "Test Done: ECG. Visit Type: In-person"
+            }
+        ]
+
+        count = 100 # Starting ID for history codes
+        for visit in tony_history_data:
+            # Create Completed Appointment
+            hist_appt = Appointment(
+                appointment_code=f'HIST-{count}',
+                patient_id=pat_objs[0].id, # Tony
+                doctor_id=doc_objs[0].id,  # John Doe (Cardiology)
+                appointment_datetime=today - timedelta(days=visit["days_ago"]),
+                status='completed',
+                reason='Regular Heart Checkup'
+            )
+            db.session.add(hist_appt)
+            db.session.flush() # Generate ID
+
+            # Create Treatment Record
+            hist_treat = Treatment(
+                appointment_id=hist_appt.id,
+                diagnosis=visit["diagnosis"],
+                prescription=visit["prescription"],
+                notes=visit["notes"]
+            )
+            db.session.add(hist_treat)
+            count += 1
 
         db.session.commit()
         print("--- Database Seeded Successfully with Departments, Doctors, Patients & History ---")

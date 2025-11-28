@@ -68,9 +68,19 @@ def dashboard():
 def add_doctor():
     data = request.get_json()
     
-    # Check if username exists
+    # 1. Validation: Check if Department Exists
+    try:
+        dept_id = int(data['department_id']) # Ensure it's an int
+        if not Department.query.get(dept_id):
+            return jsonify({'msg': f'Department with ID {dept_id} does not exist. Please create it first.'}), 400
+    except (ValueError, TypeError):
+         return jsonify({'msg': 'Invalid Department ID format'}), 400
+
     if User.query.filter_by(username=data['username']).first():
         return jsonify({'msg': 'Username already taken'}), 400
+    
+    if User.query.filter_by(email=data['email']).first():
+        return jsonify({'msg': 'Email already registered'}), 400
 
     # HASHING THE PASSWORD
     hashed_pw = generate_password_hash(data['password']) 
@@ -105,6 +115,7 @@ def add_doctor():
         return jsonify({'msg': 'Doctor added successfully'}), 201
     except Exception as e:
         db.session.rollback()
+        print(f"Error adding doctor: {e}")
         return jsonify({'msg': 'Error adding doctor', 'error': str(e)}), 500
 
 # Edit Doctor
@@ -229,15 +240,18 @@ def appointments_history():
     for appt in appts:
         doc_name = appt.doctor.user.name if (appt.doctor and appt.doctor.user) else "Unknown"
         pat_name = appt.patient_profile.user.name if (appt.patient_profile and appt.patient_profile.user) else "Unknown" # Or appt.patient if linked to User directly
-
-        # Check for treatments (list vs single item)
+        dept_name = appt.doctor.department.name if (appt.doctor and appt.doctor.department) else "General"
         treatment = appt.treatments[0] if appt.treatments else None
-        
+        pat_id = appt.patient_profile.id if appt.patient_profile else None
+
         results.append({
             'appointment_id': appt.id,
             'appointment_code': appt.appointment_code,
+            'department': dept_name,
+            'patient_id': pat_id,
             'patient_name': pat_name,
             'doctor_name': doc_name,
+            'department': dept_name,
             'date': appt.appointment_datetime.strftime("%Y-%m-%d"),
             'time': appt.appointment_datetime.strftime("%H:%M"),
             'status': appt.status,
@@ -255,3 +269,48 @@ def toggle_blacklist(user_id):
     db.session.commit()
     status = "blocked" if user.is_blacklisted else "active"
     return jsonify({'msg': f'User is now {status}', 'is_blacklisted': user.is_blacklisted})
+
+@admin_bp.route('/api/admin/patient/<int:patient_id>/history', methods=['GET'])
+@admin_required
+def get_patient_history(patient_id):
+    # Fetch appointments for this specific patient
+    # Note: patient_id here refers to the PatientProfile ID based on your frontend logic
+    appts = Appointment.query.filter_by(patient_id=patient_id).order_by(Appointment.appointment_datetime.desc()).all()
+    
+    history = []
+    visit_counter = len(appts)
+    for appt in appts:
+        treatment = appt.treatments[0] if appt.treatments else None
+        # Default values if treatment is missing
+        diagnosis = 'Pending'
+        prescription = 'Pending'
+        medicines = 'Pending'
+        tests_done = 'None'
+        visit_type = 'In-person' # Default based on wireframe
+
+        if treatment:
+            diagnosis = treatment.diagnosis
+            prescription = treatment.prescription
+            medicines = treatment.prescription 
+            
+            notes = treatment.notes or ""
+            if "ECG" in notes:
+                tests_done = "ECG"
+            if "Blood" in notes:
+                tests_done = "Blood Test"
+            
+            # You can also just return the raw notes if you prefer
+        
+        history.append({
+            'visit_no': visit_counter, # 1, 2, 3...
+            'visit_type': visit_type,
+            'tests_done': tests_done,
+            'date': appt.appointment_datetime.strftime("%Y-%m-%d"),
+            'diagnosis': diagnosis,
+            'prescription': prescription,
+            'medicines': medicines,
+            'status': appt.status
+        })
+        visit_counter -= 1 # Decrement to show history in reverse order (3, 2, 1) OR logic based on sort
+    
+    return jsonify(history)

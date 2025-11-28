@@ -49,6 +49,7 @@
                       <th>Department</th>
                       <th>Date</th>
                       <th>Status</th>
+                      <th>Patient History</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -59,6 +60,11 @@
                       <td><span class="badge bg-info text-dark">{{ appt.department }}</span></td>
                       <td>{{ appt.date }}</td>
                       <td><span class="badge bg-warning text-dark">{{ appt.status }}</span></td>
+                      <td>
+                        <button class="btn btn-sm btn-outline-primary" @click="viewPatientHistory(appt.patient_id)">
+                          <i class="bi bi-eye"></i> View
+                        </button>
+                      </td>
                     </tr>
                     <tr v-if="upcomingAppointments.length === 0">
                       <td colspan="6" class="text-center text-muted">No upcoming appointments found.</td>
@@ -244,6 +250,62 @@
         </div>
       </div>
     </div>
+    <div class="modal fade" id="historyModal" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-xl"> <div class="modal-content border-0">
+          
+          <div class="modal-header border-bottom-0 pb-0">
+            <h3 class="modal-title">Patient History</h3>
+            <button type="button" class="btn btn-outline-primary px-4 rounded-pill" data-bs-dismiss="modal">back</button>
+          </div>
+
+          <div class="modal-body pt-2">
+            <div class="mb-4 text-dark">
+              <p class="mb-1 fs-5">Patient Name: <span class="fw-normal">{{ selectedPatientName }}</span></p>
+              <div v-if="selectedPatientHistory.length > 0">
+                <p class="mb-1">Doctors' Name: {{ selectedPatientHistory[0].doctor_name }}</p>
+                <p class="mb-0">Department: {{ selectedPatientHistory[0].department }}</p>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table class="table table-bordered border-dark" style="border: 2px solid black;">
+                <thead style="border-bottom: 2px solid black;">
+                  <tr>
+                    <th class="py-3 ps-3">Visit No.</th>
+                    <th class="py-3">Visit Type</th>
+                    <th class="py-3">Tests Done</th>
+                    <th class="py-3">Diagnosis</th>
+                    <th class="py-3">Prescription</th>
+                    <th class="py-3">Medicines</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="visit in selectedPatientHistory" :key="visit.visit_no">
+                    <td class="ps-3 py-3">{{ visit.visit_no }}.</td>
+                    <td class="py-3">{{ visit.visit_type }}</td>
+                    <td class="py-3">{{ visit.tests_done }}</td>
+                    <td class="py-3" style="max-width: 200px;">
+                      {{ visit.diagnosis }}
+                    </td>
+                    <td class="py-3">{{ visit.prescription }}</td>
+                    <td class="py-3">{{ visit.medicines }}</td>
+                  </tr>
+                  
+                  <tr v-if="selectedPatientHistory.length === 0">
+                    <td colspan="6" class="text-center py-4 text-muted">
+                      No history records found.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-if="selectedPatientHistory.length > 0" class="text-center fs-3 fw-bold mt-2">
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div class="modal fade" id="editUserModal" tabindex="-1" aria-hidden="true">
       <div class="modal-dialog">
@@ -304,7 +366,8 @@ export default {
       doctors: [],
       patients: [],
       upcomingAppointments: [],
-      
+      selectedPatientName: '',
+      selectedPatientHistory: [],
       // New Doctor Form
       newDoc: {
         username: '', password: '', name: '', email: '', mobile: '',
@@ -320,9 +383,41 @@ export default {
     async fetchDashboardData() {
       try {
         const token = this.$store.state.token;
+
+        // 1. Get Stats (Cards)
         const statsRes = await axios.get('/api/admin/dashboard', { headers: { Authorization: token } });
         this.stats = statsRes.data;
+
+        // 2. Get Appointments (Table)
+        const histRes = await axios.get('/api/admin/appointments/history', { headers: { Authorization: token } });
+        
+        // Filter only 'booked' status and show top 5
+        this.upcomingAppointments = histRes.data
+          .filter(a => a.status === 'booked')
+          .slice(0, 5);
+
       } catch (err) { console.error("Error fetching data", err); }
+    },
+
+    async viewPatientHistory(patientId) {
+        try {
+            // 1. Find the patient name from the upcoming list to show in header
+            const patient = this.upcomingAppointments.find(p => p.patient_id === patientId);
+            this.selectedPatientName = patient ? patient.patient_name : 'Patient';
+
+            // 2. Fetch Data
+            const res = await axios.get(`/api/admin/patient/${patientId}/history`, {
+                headers: { Authorization: this.$store.state.token }
+            });
+            this.selectedPatientHistory = res.data;
+
+            // 3. Show Modal
+            const modal = new Modal(document.getElementById('historyModal'));
+            modal.show();
+        } catch (err) { 
+            console.error(err);
+            alert("Error fetching history"); 
+        }
     },
 
     async searchDoctors() {

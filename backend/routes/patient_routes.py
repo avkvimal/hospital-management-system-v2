@@ -14,15 +14,17 @@ patient_bp = Blueprint('patient_bp', __name__)
 def patient_required(fn):
     @wraps(fn)
     def decorated(*args, **kwargs):
-        token = request.headers.get("Authorization")
+        token = request.headers.get("Authorization", None)
         if not token:
             return jsonify({'msg': 'Missing token'}), 401
+        if token.startswith('Bearer '):
+            token = token.split(" ")[1]
         try:
             payload = jwt.decode(token, Config.JWT_SECRET_KEY, algorithms=['HS256'])
             if payload['role'] != 'patient':
                 return jsonify({'msg': 'Unauthorized'}), 403
             
-            request.current_user_id = payload['sub']
+            request.user_id = payload['sub']
         except Exception:
             return jsonify({'msg': 'Invalid token'}), 401
         return fn(*args, **kwargs)
@@ -31,33 +33,38 @@ def patient_required(fn):
 # Patient Dashboard
 @patient_bp.route('/api/patient/dashboard', methods=['GET'])
 @patient_required
-def dashboard():
-    user_id = request.current_user_id  # Secure ID
+def get_dashboard():
+    # 1. Get the Patient Profile ID
+    user = User.query.get(request.user_id)
+    if not user or not user.patient_profile:
+        return jsonify({'msg': 'Patient profile not found'}), 404
     
-    # Get Appointments
-    appointments = Appointment.query.filter_by(patient_id=user_id)\
-        .order_by(Appointment.appointment_datetime.asc()).all()
-    
-    # Get Departments (for dropdowns)
-    depts = Department.query.all()
-    
+    patient_id = user.patient_profile.id
+
+    # 2. Fetch Departments (For the booking dropdown)
+    departments = Department.query.all()
+    dept_list = [{'id': d.id, 'name': d.name} for d in departments]
+
+    # 3. Fetch UPCOMING Appointments (Status = 'booked')
+    # We filter by appointments that are 'booked'
+    upcoming_appts = Appointment.query.filter_by(
+        patient_id=patient_id, 
+        status='booked'
+    ).order_by(Appointment.appointment_datetime.asc()).all()
+
     appt_list = []
-    for a in appointments:
-        # Use relationships to get doctor name without extra queries
-        doc_name = a.doctor.user.name if (a.doctor and a.doctor.user) else "Unknown"
-        dept_name = a.doctor.department.name if (a.doctor and a.doctor.department) else "Unknown"
-        
+    for appt in upcoming_appts:
         appt_list.append({
-            "id": a.id,
-            "doctor_name": doc_name,
-            "department": dept_name,
-            "date": a.appointment_datetime.strftime("%Y-%m-%d"),
-            "time": a.appointment_datetime.strftime("%H:%M"),
-            "status": a.status
+            'id': appt.id,
+            'doctor_name': appt.doctor.user.name if appt.doctor else "Unknown",
+            'department': appt.doctor.department.name if (appt.doctor and appt.doctor.department) else "-",
+            'date': appt.appointment_datetime.strftime("%Y-%m-%d"),
+            'time': appt.appointment_datetime.strftime("%H:%M"),
+            'status': appt.status
         })
 
     return jsonify({
-        'departments': [{"id": d.id, "name": d.name} for d in depts],
+        'departments': dept_list,
         'appointments': appt_list
     })
 
@@ -97,7 +104,7 @@ def search_doctors():
 @patient_required
 def book_appointment():
     data = request.get_json()
-    user_id = request.current_user_id
+    user_id = request.user_id
     
     patient_profile = PatientProfile.query.filter_by(user_id=user_id).first()
     if not patient_profile:
@@ -139,7 +146,7 @@ def book_appointment():
 @patient_bp.route('/api/patient/appointment/<int:appointment_id>/cancel', methods=['PUT'])
 @patient_required
 def cancel_appointment(appointment_id):
-    user_id = request.current_user_id
+    user_id = request.user_id
     
     # Security: Ensure patient owns this appointment
     appt = Appointment.query.filter_by(id=appointment_id, patient_id=user_id).first_or_404()
@@ -151,26 +158,39 @@ def cancel_appointment(appointment_id):
 # Medical History
 @patient_bp.route('/api/patient/history', methods=['GET'])
 @patient_required
-def appointment_history():
-    user_id = request.current_user_id
-    
-    appts = Appointment.query.filter_by(patient_id=user_id)\
+def get_history():
+    user = User.query.get(request.user_id)
+    if not user or not user.patient_profile:
+        return jsonify([]), 200
+
+    patient_id = user.patient_profile.id
+
+    # FIX: Fetch ALL appointments (Booked, Completed, Cancelled)
+    # Removing any status filter so "Upcoming" also shows here
+    all_appts = Appointment.query.filter_by(patient_id=patient_id)\
         .order_by(Appointment.appointment_datetime.desc()).all()
-        
-    results = []
-    for appt in appts:
-        doc_name = appt.doctor.user.name if appt.doctor else "Unknown"
-        
-        # Safe access to treatment
+
+    history_list = []
+    for appt in all_appts:
+        # Get treatment info if it exists
         treatment = appt.treatments[0] if appt.treatments else None
         
-        results.append({
+        # Determine Diagnosis text based on status
+        diag_text = treatment.diagnosis if treatment else '-'
+        if appt.status == 'booked':
+            diag_text = 'Upcoming'
+        elif appt.status == 'cancelled':
+            diag_text = 'Cancelled'
+
+        history_list.append({
             'id': appt.id,
-            'doctor': doc_name,
             'date': appt.appointment_datetime.strftime("%Y-%m-%d"),
+            'time': appt.appointment_datetime.strftime("%H:%M"),
+            'doctor': appt.doctor.user.name if appt.doctor else "Unknown",
             'status': appt.status,
-            'diagnosis': treatment.diagnosis if treatment else '',
-            'prescription': treatment.prescription if treatment else '',
-            'notes': treatment.notes if treatment else ''
+            'diagnosis': diag_text,
+            'prescription': treatment.prescription if treatment else '-',
+            'notes': treatment.notes if treatment else '-'
         })
-    return jsonify(results)
+
+    return jsonify(history_list)
