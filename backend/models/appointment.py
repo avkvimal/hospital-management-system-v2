@@ -1,7 +1,8 @@
 from datetime import datetime, timezone, timedelta
 import math
+import uuid
 from controllers.extensions import db
-
+from models.doctor import Doctor
 class Appointment(db.Model):
     """Appointment model for doctor-patient consultations"""
     __tablename__ = 'appointments'
@@ -40,6 +41,13 @@ class Appointment(db.Model):
     def __repr__(self):
         return f'<Appointment {self.appointment_code}>'
 
+    def generate_code(self):
+        """Generate a unique appointment code, e.g., APPT-YYYYMMDD-XXXX"""
+        if not self.appointment_code:
+            date_str = self.appointment_datetime.strftime('%Y%m%d')
+            unique_id = str(uuid.uuid4())[:4].upper()
+            self.appointment_code = f'APPT-{date_str}-{unique_id}'
+
     def start(self):
         self.started_at = datetime.now(timezone.utc)
         self.status = 'in_progress'
@@ -53,6 +61,8 @@ class Appointment(db.Model):
     def cancel(self):
         self.ended_at = datetime.now(timezone.utc)
         self.status = 'cancelled'
+        # Optionally, restore the slot in doctor's availability upon cancellation
+        # self._restore_slot()
         db.session.commit()
 
     def is_active(self):
@@ -87,14 +97,22 @@ class Appointment(db.Model):
 
     @staticmethod
     def has_conflict(doctor_id, check_datetime):
-        """
-        Check if doctor is busy.
-        Logic: A conflict exists if a doctor has a 'booked' or 'in_progress'
-        appointment within 15 minutes of the requested time.
-        """
-        # Define the window (e.g., appointment takes 15 mins)
-        start_window = check_datetime - timedelta(minutes=15)
-        end_window = check_datetime + timedelta(minutes=15)
+        # Extract date and time strings for availability check
+        date_str = check_datetime.strftime('%Y-%m-%d')
+        time_str = check_datetime.strftime('%H:%M')
+        
+        # 1. Check doctor's availability for the exact slot
+        doctor = Doctor.query.get(doctor_id)
+        if not doctor:
+            return True  # Invalid doctor, conflict
+        
+        available_slots = doctor.get_available_slots(date_str)
+        if time_str not in available_slots:
+            return True  # Slot not available
+        
+        # 2. Check for overlapping appointments (30-min window for slot alignment)
+        start_window = check_datetime - timedelta(minutes=30)
+        end_window = check_datetime + timedelta(minutes=30)
 
         conflict = Appointment.query.filter(
             Appointment.doctor_id == doctor_id,
@@ -103,3 +121,43 @@ class Appointment(db.Model):
         ).first()
         
         return conflict is not None
+
+    def book_slot(self):
+        """Book the appointment and remove the slot from doctor's availability"""
+        if self.status != 'booked':
+            return False
+        
+        date_str = self.appointment_datetime.strftime('%Y-%m-%d')
+        time_str = self.appointment_datetime.strftime('%H:%M')
+        
+        doctor = self.doctor
+        if not doctor:
+            return False
+        
+        available_slots = doctor.get_available_slots(date_str)
+        if time_str in available_slots:
+            available_slots.remove(time_str)
+            doctor.update_availability({**doctor.availability, date_str: available_slots})
+            self.generate_code()  # Ensure code is set
+            db.session.commit()
+            return True
+        return False
+
+    def _restore_slot(self):
+        """Internal: Restore slot upon cancellation (call in cancel() if desired)"""
+        if self.status != 'cancelled':
+            return
+        
+        date_str = self.appointment_datetime.strftime('%Y-%m-%d')
+        time_str = self.appointment_datetime.strftime('%H:%M')
+        
+        doctor = self.doctor
+        if not doctor:
+            return
+        
+        current_slots = doctor.get_available_slots(date_str)
+        if time_str not in current_slots:
+            current_slots.append(time_str)
+            current_slots.sort()  # Keep sorted
+            doctor.update_availability({**doctor.availability, date_str: current_slots})
+            db.session.commit()

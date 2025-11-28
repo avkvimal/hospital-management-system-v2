@@ -61,20 +61,24 @@ def dashboard():
 @doctor_bp.route('/api/doctor/appointment/<int:appointment_id>/status', methods=['PUT'])
 @doctor_required
 def update_appointment_status(appointment_id):
-    doctor = get_current_doctor()
     data = request.get_json()
-    
-    appt = Appointment.query.filter_by(id=appointment_id, doctor_id=doctor.id).first_or_404()
-
     new_status = data.get('status')
-    if new_status == 'completed':
-        appt.complete() 
+    if new_status not in ['in_progress', 'completed', 'cancelled']:
+        return jsonify({'msg': 'Invalid status'}), 400
+    
+    appt = Appointment.query.get_or_404(appointment_id)
+    if appt.doctor_id != get_current_doctor().id:
+        return jsonify({'msg': 'Unauthorized'}), 403
+    
+    if new_status == 'in_progress':
+        appt.start()
+    elif new_status == 'completed':
+        appt.complete()
     elif new_status == 'cancelled':
         appt.cancel()
-    else:
-        return jsonify({'msg': 'Invalid status'}), 400
-
-    return jsonify({'msg': f'Appointment {new_status}'}), 200
+    
+    db.session.commit()
+    return jsonify({'msg': f'Appointment updated to {new_status}'})
 
 # 4. Add/Update Treatment (Diagnosis)
 @doctor_bp.route('/api/doctor/appointment/<int:appointment_id>/treatment', methods=['POST', 'PUT'])
@@ -107,15 +111,25 @@ def update_treatment(appointment_id):
     return jsonify({'msg': msg}), (201 if msg == 'Treatment record added' else 200)
 
 # 5. Availability & Patients
-@doctor_bp.route('/api/doctor/availability', methods=['PUT'])
+@doctor_bp.route('/api/doctor/availability', methods=['GET', 'POST', 'PUT'])
 @doctor_required
-def set_availability():
+def manage_availability():
     doctor = get_current_doctor()
+
+    # GET request to load saved slots
+    if request.method == 'GET':
+        # Return the saved list, or an empty list if None
+        return jsonify(doctor.availability or []), 200
+
+    # Existing Logic for Saving
+    data = request.get_json()
     
-    is_available = request.json.get('is_available')
-    doctor.is_available = bool(is_available)
-    db.session.commit()
-    return jsonify({'msg': 'Availability updated', 'current_status': doctor.is_available})
+    if 'availability' in data:
+        doctor.availability = data.get('availability')
+        db.session.commit()
+        return jsonify({'msg': 'Availability updated'}), 200
+    
+    return jsonify({'msg': 'No availability data provided'}), 400
 
 @doctor_bp.route('/api/doctor/patients', methods=['GET'])
 @doctor_required
@@ -183,3 +197,62 @@ def appointment_history():
             'prescription': treatment.prescription if treatment else ''
         })
     return jsonify(results)
+
+@doctor_bp.route('/api/doctor/today-patients', methods=['GET'])
+@doctor_required
+def today_patients():
+    doctor = get_current_doctor()
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_end = today_start.replace(hour=23, minute=59, second=59, microsecond=999999)
+    
+    appts = Appointment.query.filter(
+        Appointment.doctor_id == doctor.id,
+        Appointment.appointment_datetime.between(today_start, today_end),
+        Appointment.status.in_(['booked', 'in_progress'])
+    ).all()
+    
+    unique_patients = {}
+    for appt in appts:
+        patient = appt.patient_profile.user if appt.patient_profile else None
+        if patient:
+            unique_patients[patient.id] = {
+                "id": patient.id,
+                "name": patient.name,
+                "email": patient.email,
+                "mobile": patient.mobile
+            }
+    
+    return jsonify(list(unique_patients.values()))
+
+# Doctor Profile
+@doctor_bp.route('/api/doctor/profile', methods=['GET'])
+@doctor_required
+def profile():
+    doctor = get_current_doctor()
+    return jsonify({
+        'name': doctor.user.name,
+        'specialization': doctor.specialization,
+        'experience_years': doctor.experience_years
+    })
+
+# Save Treatment
+@doctor_bp.route('/api/doctor/treatment', methods=['POST'])
+@doctor_required
+def save_treatment():
+    data = request.get_json()
+    appt_id = data.get('appointment_id')
+    appt = Appointment.query.get_or_404(appt_id)
+    if appt.doctor_id != get_current_doctor().id or appt.status != 'in_progress':
+        return jsonify({'msg': 'Invalid appointment'}), 403
+    
+    treatment = Treatment(
+        appointment_id=appt_id,
+        diagnosis=data.get('diagnosis'),
+        prescription=data.get('prescription'),
+        notes=data.get('notes')
+    )
+    db.session.add(treatment)
+    db.session.commit()
+    appt.complete()  # Auto-complete after saving treatment
+    return jsonify({'msg': 'Treatment saved'})
+

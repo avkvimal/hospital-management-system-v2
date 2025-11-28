@@ -63,61 +63,83 @@ def dashboard():
         "total_appointments": total_appointments
     })
 
+# backend/routes/admin_routes.py
+
 @admin_bp.route('/api/admin/doctor', methods=['POST'])
 @admin_required
 def add_doctor():
     data = request.get_json()
     
-    # 1. Validation: Check if Department Exists
-    try:
-        dept_id = int(data['department_id']) # Ensure it's an int
-        if not Department.query.get(dept_id):
-            return jsonify({'msg': f'Department with ID {dept_id} does not exist. Please create it first.'}), 400
-    except (ValueError, TypeError):
-         return jsonify({'msg': 'Invalid Department ID format'}), 400
+    # Debug: See exactly what frontend sends
+    print("Received doctor data:", data)
 
+    # Required fields
+    required = ['username', 'password', 'name', 'email', 'mobile', 'doctor_code', 'specialization', 'department_id']
+    if not all(k in data for k in required):
+        return jsonify({'msg': 'All fields are required'}), 400
+
+    # === UNIQUENESS CHECKS ===
     if User.query.filter_by(username=data['username']).first():
         return jsonify({'msg': 'Username already taken'}), 400
-    
     if User.query.filter_by(email=data['email']).first():
         return jsonify({'msg': 'Email already registered'}), 400
+    if User.query.filter_by(mobile=data['mobile']).first():
+        return jsonify({'msg': 'Mobile number already in use'}), 400
 
-    # HASHING THE PASSWORD
-    hashed_pw = generate_password_hash(data['password']) 
+    # === DEPARTMENT VALIDATION + Convert to Integer! ===
+    try:
+        dept_id = int(data['department_id'])  # ← THIS WAS THE MAIN BUG
+        department = Department.query.get(dept_id)
+        if not department:
+            return jsonify({'msg': f'Department ID {dept_id} not found'}), 400
+    except (ValueError, TypeError):
+        return jsonify({'msg': 'Department ID must be a valid number'}), 400
+
+    # Hash password
+    hashed_pw = generate_password_hash(data['password'])
 
     try:
-        # Create User entry
+        # 1. Create User
         user = User(
             username=data['username'],
             name=data['name'],
-            mobile=data['mobile'],
             email=data['email'],
+            mobile=data['mobile'],
             password_hash=hashed_pw,
-            address=data.get('address'),
-            pin_code=data.get('pin_code'),
+            pin_code=data.get('pin_code', '000000'),
+            address=data.get('address', ''),
             role='doctor'
         )
         db.session.add(user)
-        db.session.flush() # Get ID before commit
+        db.session.flush()  # Get user.id
 
-        # Create Doctor Profile
+        # 2. Create Doctor Profile
         doctor = Doctor(
-            doctor_code=data['doctor_code'],
             user_id=user.id,
-            department_id=data['department_id'],
+            doctor_code=data['doctor_code'].upper(),
+            department_id=dept_id,  # Now it's a proper integer
             specialization=data['specialization'],
-            qualifications=data.get('qualifications'),
-            experience_years=data.get('experience_years', 0),
-            consultation_fee=data.get('consultation_fee', 500.0)
+            consultation_fee=float(data.get('consultation_fee', 800)),
+            experience_years=int(data.get('experience_years', 0)),
+            qualifications=data.get('qualifications', '')
         )
         db.session.add(doctor)
         db.session.commit()
-        return jsonify({'msg': 'Doctor added successfully'}), 201
+
+        return jsonify({
+            'msg': 'Doctor added successfully!',
+            'doctor': {
+                'id': doctor.id,
+                'name': user.name,
+                'doctor_code': doctor.doctor_code,
+                'specialization': doctor.specialization
+            }
+        }), 201
+
     except Exception as e:
         db.session.rollback()
-        print(f"Error adding doctor: {e}")
-        return jsonify({'msg': 'Error adding doctor', 'error': str(e)}), 500
-
+        print(f"Error adding doctor: {str(e)}")
+        return jsonify({'msg': 'Failed to add doctor', 'error': str(e)}), 500
 # Edit Doctor
 @admin_bp.route('/api/admin/doctor/<int:doctor_id>', methods=['PUT'])
 @admin_required

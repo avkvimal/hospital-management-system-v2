@@ -4,29 +4,36 @@ from flask import Flask
 from celery.schedules import crontab
 
 def make_celery(app: Flask):
+    """
+    Factory function to create Celery instance integrated with Flask app.
+    Provides app context to tasks for accessing DB, Mail, etc.
+    """
     celery = Celery(
         app.import_name,
-        broker=app.config['CELERY_BROKER_URL'],
-        backend=app.config['CELERY_RESULT_BACKEND']
+        broker=app.config.get('CELERY_BROKER_URL'),
+        backend=app.config.get('CELERY_RESULT_BACKEND'),
+        include=['utils.tasks']  
     )
+    
     celery.conf.update(app.config)
-
-    celery.conf.beat_schedule = {
+    celery.conf.timezone = 'Asia/Kolkata' 
+    
+    # Beat Schedule
+    celery.conf.CELERYBEAT_SCHEDULE = {
         'send-daily-reminders': {
-            'task': 'tasks.send_daily_reminders',
-            'schedule': crontab(hour=7, minute=0),  # daily at 7:00 AM
+            'task': 'utils.tasks.send_daily_appointment_reminders', 
+            'schedule': crontab(hour=7, minute=0),
         },
         'monthly-report-job': {
-            'task': 'tasks.generate_monthly_report',
-            'schedule': crontab(day_of_month=1, hour=1, minute=0),  # first of month at 1:00 AM
+            'task': 'utils.tasks.generate_monthly_doctor_report',
+            'schedule': crontab(day_of_month=1, hour=1, minute=0),
         },
     }
 
-    TaskBase = celery.Task
-
-    class ContextTask(TaskBase):
+    class ContextTask(celery.Task):
         def __call__(self, *args, **kwargs):
             with app.app_context():
-                return TaskBase.__call__(self, *args, **kwargs)
+                return self.run(*args, **kwargs)
+    
     celery.Task = ContextTask
     return celery

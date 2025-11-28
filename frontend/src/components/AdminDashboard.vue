@@ -237,8 +237,15 @@
                   <input v-model="newDoc.specialization" type="text" class="form-control" required>
                 </div>
                 <div class="col-md-6 mb-3">
-                  <label class="form-label">Department ID</label>
-                  <input v-model="newDoc.department_id" type="number" class="form-control" required>
+                  <label class="form-label">Department ID <small class="text-muted">(1=Cardiology, 2=Neurology, etc.)</small></label>
+                  <input 
+                    v-model.number="newDoc.department_id" 
+                    type="number" 
+                    class="form-control" 
+                    placeholder="e.g. 2" 
+                    min="1" 
+                    required
+                  >
                 </div>
               </div>
               <div class="modal-footer">
@@ -442,17 +449,46 @@ export default {
 
     async submitNewDoctor() {
       try {
-        await axios.post('/api/admin/doctor', this.newDoc, {
+        // CRITICAL: Convert department_id to Number
+        const payload = {
+          username: this.newDoc.username.trim(),
+          password: this.newDoc.password,
+          name: this.newDoc.name.trim(),
+          email: this.newDoc.email.trim(),
+          mobile: this.newDoc.mobile.trim(),
+          doctor_code: this.newDoc.doctor_code.trim().toUpperCase(),
+          specialization: this.newDoc.specialization.trim(),
+          department_id: Number(this.newDoc.department_id),  // ← THIS FIXES EVERYTHING
+          consultation_fee: 800
+        };
+
+        // Debug: See what is being sent
+        console.log("Sending doctor data:", payload);
+
+        const res = await axios.post('/api/admin/doctor', payload, {
           headers: { Authorization: this.$store.state.token }
         });
-        alert("Doctor Added!");
+
+        alert("Doctor added successfully!");
+        
+        // Close modal
         const modal = Modal.getInstance(document.getElementById('addDoctorModal'));
         modal.hide();
-        this.newDoc = { username: '', password: '', name: '', email: '', mobile: '', doctor_code: '', specialization: '', department_id: '' };
+
+        // Reset form
+        this.newDoc = {
+          username: '', password: '', name: '', email: '', mobile: '',
+          doctor_code: '', specialization: '', department_id: ''
+        };
+
+        // Refresh data
         this.searchDoctors();
         this.fetchDashboardData();
+
       } catch (err) {
-        alert(err.response?.data?.msg || "Error adding doctor");
+        const msg = err.response?.data?.msg || err.response?.data?.error || "Unknown error";
+        alert("Failed to add doctor: " + msg);
+        console.error("Add doctor error:", err.response?.data);
       }
     },
 

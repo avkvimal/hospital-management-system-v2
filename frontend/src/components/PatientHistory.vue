@@ -3,16 +3,42 @@
     <div class="card shadow mb-4">
       
       <div class="card-header py-3 d-flex flex-row align-items-center justify-content-between bg-info text-white">
-        <h5 class="m-0 fw-bold"><i class="bi bi-file-medical"></i> My Medical History</h5>
+        <h5 class="m-0 fw-bold">
+          <i class="bi bi-file-medical"></i> My Medical History
+        </h5>
         
         <div>
-          <button @click="downloadCSV" class="btn btn-sm btn-light text-info fw-bold me-2">
-            <i class="bi bi-download"></i> Export CSV
+          <!-- Instant Download (Client-side) -->
+          <button @click="downloadCSV" class="btn btn-sm btn-light text-info fw-bold me-2" :disabled="history.length === 0">
+            <i class="bi bi-download"></i> Download Now
           </button>
-          <router-link to="/patient" class="btn btn-sm btn-light text-info fw-bold">
+
+          <!-- Async Export with Email (Server + Celery) -->
+          <button 
+            @click="triggerServerExport" 
+            class="btn btn-sm btn-success text-white fw-bold"
+            :disabled="isExporting"
+          >
+            <span v-if="isExporting">
+              <span class="spinner-border spinner-border-sm me-2" role="status"></span>
+              Exporting...
+            </span>
+            <span v-else>
+              <i class="bi bi-envelope-check"></i> Email Me Full Report
+            </span>
+          </button>
+
+          <router-link to="/patient" class="btn btn-sm btn-light text-info fw-bold ms-2">
             <i class="bi bi-arrow-left"></i> Back
           </router-link>
         </div>
+      </div>
+
+      <!-- Success Toast -->
+      <div v-if="showSuccess" class="alert alert-success alert-dismissible fade show position-fixed top-0 end-0 m-4" style="z-index: 9999;" role="alert">
+        <i class="bi bi-check-circle-fill"></i>
+        <strong>Export Started!</strong> You will receive your full medical history via email shortly.
+        <button type="button" class="btn-close" @click="showSuccess = false"></button>
       </div>
 
       <div class="card-body">
@@ -54,7 +80,6 @@
           </table>
         </div>
       </div>
-
     </div>
   </div>
 </template>
@@ -66,34 +91,32 @@ export default {
   name: 'PatientHistory',
   data() {
     return {
-      history: []
+      history: [],
+      isExporting: false,
+      showSuccess: false
     };
   },
   methods: {
-    // 1. Fetch History
     async fetchHistory() {
       try {
-        // Backend extracts patient ID from Token automatically
         const res = await axios.get('http://127.0.0.1:5000/api/patient/history', {
           headers: { Authorization: this.$store.state.token }
         });
         this.history = res.data;
       } catch (err) {
         console.error("Error loading history", err);
+        alert("Failed to load history. Please try again.");
       }
     },
 
-    // 2. Client-Side CSV Export
+    // Instant Client-Side CSV Download
     downloadCSV() {
       if (this.history.length === 0) {
         alert("No data to export");
         return;
       }
 
-      // Define Headers
       const headers = ['Date', 'Time', 'Doctor', 'Status', 'Diagnosis', 'Prescription', 'Notes'];
-      
-      // Map Data
       const rows = this.history.map(row => [
         row.date,
         row.time,
@@ -104,24 +127,40 @@ export default {
         `"${row.notes || ''}"`
       ]);
 
-      // Create CSV String
-      const csvContent = [
-        headers.join(','), 
-        ...rows.map(r => r.join(','))
-      ].join('\n');
-
-      // Trigger Download
+      const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', 'my_medical_history.csv');
+      link.setAttribute('download', `My_Medical_History_${new Date().toISOString().slice(0,10)}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
     },
 
-    // Helper
+    // Server-Side Async Export (Celery + Email)
+    async triggerServerExport() {
+      this.isExporting = true;
+      this.showSuccess = false;
+
+      try {
+        await axios.post(
+          'http://127.0.0.1:5000/api/patient/export-csv',
+          {},
+          { headers: { Authorization: this.$store.state.token } }
+        );
+
+        this.showSuccess = true;
+        setTimeout(() => this.showSuccess = false, 8000); // Auto-hide toast
+
+      } catch (err) {
+        const msg = err.response?.data?.msg || "Export failed. Please try again.";
+        alert(msg);
+      } finally {
+        this.isExporting = false;
+      }
+    },
+
     getStatusBadge(status) {
       return {
         'booked': 'badge bg-secondary',
@@ -136,3 +175,10 @@ export default {
   }
 }
 </script>
+
+<style scoped>
+.spinner-border-sm {
+  width: 1rem;
+  height: 1rem;
+}
+</style>
