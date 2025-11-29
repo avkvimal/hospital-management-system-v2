@@ -239,8 +239,8 @@ export default {
       try {
         // Using Promise.all for parallel fetching
         const [apptRes, todayRes] = await Promise.all([
-          this.$axios.get('/api/doctor/appointments'),
-          this.$axios.get('/api/doctor/patients/today')
+          this.$axios.get('/api/doctor/dashboard'),
+          this.$axios.get('/api/doctor/today-patients')
         ]);
 
 
@@ -267,7 +267,7 @@ export default {
     // === Actions ===
     async startAppointment(id) {
       try {
-        await this.$axios.put(`/api/appointment/${id}/status`, { status: 'in_progress' });
+        await this.$axios.put(`/api/doctor/appointment/${id}/status`, { status: 'in_progress' });
         this.fetchDashboard();
       } catch (err) {
         alert('Error starting appointment');
@@ -277,7 +277,7 @@ export default {
     async cancelAppointment(id) {
       if (!confirm('Are you sure you want to cancel this appointment?')) return;
       try {
-        await this.$axios.put(`/api/appointment/${id}/status`, { status: 'cancelled' });
+        await this.$axios.put(`/api/doctor/appointment/${id}/status`, { status: 'cancelled' });
         this.fetchDashboard();
       } catch (err) {
         alert('Error cancelling appointment');
@@ -292,13 +292,14 @@ export default {
 
         try {
             // 1. Save Treatment
-            await this.$axios.post('/api/doctor/treatment', {
-                appointment_id: this.currentAppointmentId,
-                ...this.treatmentForm
+            await this.$axios.post(`/api/doctor/appointment/${this.currentAppointmentId}/treatment`, {
+                diagnosis: this.treatmentForm.diagnosis,
+                prescription: this.treatmentForm.prescription,
+                notes: this.treatmentForm.notes
             });
 
             // 2. Mark Appointment as Completed
-            await this.$axios.put(`/api/appointment/${this.currentAppointmentId}/status`, 
+            await this.$axios.put(`/api/doctor/appointment/${this.currentAppointmentId}/status`, 
                 { status: 'completed' }
             );
 
@@ -313,7 +314,7 @@ export default {
 
     async viewPatientHistory(patientId) {
       try {
-        const res = await this.$axios.get(`/api/patient/${patientId}/history`);
+        const res = await this.$axios.get(`/api/doctor/patient/${patientId}/history`);
         this.selectedPatientHistory = res.data;
       } catch (err) {
         console.error(err);

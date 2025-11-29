@@ -123,7 +123,7 @@ def get_doctor_availability(doctor_id):
     
     # Check cache
     if cache:
-        cached_result = cache.get(cache_key)
+        cached_result = cache.cache.get(cache_key)
         if cached_result:
             logger.info(f"Cache HIT for doctor {doctor_id} availability")
             return jsonify(cached_result)
@@ -164,7 +164,7 @@ def get_doctor_availability(doctor_id):
     
     # Cache for 5 minutes
     if cache:
-        cache.set(cache_key, result, timeout=300)
+        cache.cache.set(cache_key, result, timeout=300)
         logger.info(f"Cache SET for doctor {doctor_id} availability")
     
     return jsonify(result)
@@ -249,7 +249,7 @@ def get_history():
 
     history_list = []
     for appt in all_appts:
-        treatment = appt.treatments.first() if appt.treatments else None
+        treatment = appt.treatments[0] if appt.treatments else None
         
         diag_text = treatment.diagnosis if treatment else '-'
         if appt.status == 'booked':
@@ -299,6 +299,23 @@ def update_profile():
     db.session.commit()
     return jsonify({'msg': 'Profile updated successfully'})
 
+@patient_bp.route('/api/patient/profile', methods=['GET'])
+@patient_required
+def get_profile():
+    """Get patient profile data"""
+    user = User.query.get_or_404(request.user_id)
+    patient_profile = user.patient_profile
+    if not patient_profile:
+        return jsonify({'msg': 'Patient profile not found'}), 404
+    return jsonify({
+        'name': user.name,
+        'email': user.email,
+        'mobile': user.mobile or '',
+        'address': user.address or '',
+        'pin_code': user.pin_code or '',
+        'blood_group': patient_profile.blood_group or '',
+        'emergency_contact': patient_profile.emergency_contact or ''
+    }), 200
 
 # Export History as CSV (Async Job via Celery) - SIMPLIFIED AND FIXED
 @patient_bp.route('/api/patient/export-csv', methods=['POST'])

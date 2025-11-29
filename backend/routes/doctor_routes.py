@@ -194,7 +194,7 @@ def patient_history(patient_id):
     
     results = []
     for appt in appts:
-        treatment = appt.treatments.first() if appt.treatments else None
+        treatment = appt.treatments[0] if appt.treatments else None
 
         results.append({
             'appointment_id': appt.id,
@@ -217,7 +217,7 @@ def appointment_history():
     results = []
     for appt in appts:
         pat_name = appt.patient_profile.user.name if appt.patient_profile else "Unknown"
-        treatment = appt.treatments.first() if appt.treatments else None
+        treatment = appt.treatments[0] if appt.treatments else None
 
         results.append({
             'appointment_id': appt.id,

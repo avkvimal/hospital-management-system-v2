@@ -7,7 +7,7 @@
             <h5>Appointment Trends (Last 30 Days)</h5>
           </div>
           <div class="card-body">
-            <line-chart :chart-data="lineData" :options="chartOptions" />
+            <canvas ref="lineChart" style="height: 300px;"></canvas>
           </div>
         </div>
       </div>
@@ -18,7 +18,7 @@
             <h5>Department Demand</h5>
           </div>
           <div class="card-body">
-            <doughnut-chart :chart-data="doughnutData" />
+            <canvas ref="doughnutChart" style="height: 300px;"></canvas>
           </div>
         </div>
 
@@ -43,45 +43,20 @@
 </template>
 
 <script>
-import { Line as LineChart, Doughnut as DoughnutChart } from 'vue-chartjs'
-import { Chart as ChartJS, Title, Tooltip, Legend, LineElement, PointElement, CategoryScale, LinearScale, ArcElement } from 'chart.js'
-import html2canvas from 'html2canvas'
-import jsPDF from 'jspdf'
+import { Chart, registerables } from 'chart.js';
+import html2canvas from 'html2canvas';
+import jsPDF from 'jspdf';
 
-ChartJS.register(Title, Tooltip, Legend, LineElement, PointElement, CategoryScale, LinearScale, ArcElement)
+// Register Chart.js components
+Chart.register(...registerables);
 
 export default {
-  components: { LineChart, DoughnutChart },
+  name: 'AdminAnalytics',
   data() {
     return {
       stats: { doctors: 0, patients: 0, appointments: 0 },
-      lineData: {
-        labels: [],
-        datasets: [{
-          label: 'Appointments',
-          data: [],
-          borderColor: '#0d6efd',
-          tension: 0.4,
-          fill: false
-        }]
-      },
-      doughnutData: {
-        labels: [],
-        datasets: [{
-          data: [],
-          backgroundColor: ['#0d6efd', '#198754', '#dc3545', '#ffc107', '#6f42c1', '#20c997']
-        }]
-      },
-      chartOptions: { 
-        responsive: true, 
-        maintainAspectRatio: false,
-        plugins: {
-          legend: {
-            display: true,
-            position: 'bottom'
-          }
-        }
-      }
+      lineChartInstance: null,
+      doughnutChartInstance: null
     }
   },
 
@@ -98,23 +73,25 @@ export default {
 
         // 2. Get Appointment History for Trends
         const historyRes = await this.$axios.get('/api/admin/appointments/history');
-        this.processAppointmentTrends(historyRes.data);
+        this.renderLineChart(historyRes.data);
 
         // 3. Get Department Demand
         const deptRes = await this.$axios.get('/api/admin/departments/stats');
-        this.processDepartmentData(deptRes.data);
+        this.renderDoughnutChart(deptRes.data);
 
       } catch (err) {
         console.error("Failed to fetch analytics:", err);
+        // Render empty charts with placeholder data
+        this.renderLineChart([]);
+        this.renderDoughnutChart([]);
       }
     },
 
-    processAppointmentTrends(appointments) {
-      // Group appointments by week
+    renderLineChart(appointments) {
+      // Process appointment trends
       const weeks = ['Week 1', 'Week 2', 'Week 3', 'Week 4'];
       const counts = [0, 0, 0, 0];
 
-      // Simple grouping: divide appointments by 4 weeks
       const today = new Date();
       appointments.forEach(apt => {
         const aptDate = new Date(apt.date);
@@ -126,38 +103,87 @@ export default {
         else if (daysDiff < 30) counts[0]++;
       });
 
-      this.lineData = {
-        labels: weeks,
-        datasets: [{
-          label: 'Appointments',
-          data: counts,
-          borderColor: '#0d6efd',
-          tension: 0.4,
-          fill: false
-        }]
-      };
+      // Destroy existing chart if exists
+      if (this.lineChartInstance) {
+        this.lineChartInstance.destroy();
+      }
+
+      // Create new chart
+      const ctx = this.$refs.lineChart.getContext('2d');
+      this.lineChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: weeks,
+          datasets: [{
+            label: 'Appointments',
+            data: counts,
+            borderColor: '#0d6efd',
+            backgroundColor: 'rgba(13, 110, 253, 0.1)',
+            tension: 0.4,
+            fill: true
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              display: true,
+              position: 'bottom'
+            },
+            title: {
+              display: false
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              ticks: {
+                stepSize: 1
+              }
+            }
+          }
+        }
+      });
     },
 
-    processDepartmentData(departments) {
+    renderDoughnutChart(departments) {
+      // Check if data exists
       if (!departments || departments.length === 0) {
-        // Fallback to default data if API not ready
-        this.doughnutData = {
-          labels: ['No Data'],
-          datasets: [{ data: [1], backgroundColor: ['#dee2e6'] }]
-        };
-        return;
+        departments = [{ name: 'No Data', appointment_count: 1 }];
       }
 
       const labels = departments.map(d => d.name);
       const data = departments.map(d => d.appointment_count || 0);
+      const colors = ['#0d6efd', '#198754', '#dc3545', '#ffc107', '#6f42c1', '#20c997'];
 
-      this.doughnutData = {
-        labels: labels,
-        datasets: [{
-          data: data,
-          backgroundColor: ['#0d6efd', '#198754', '#dc3545', '#ffc107', '#6f42c1', '#20c997']
-        }]
-      };
+      // Destroy existing chart if exists
+      if (this.doughnutChartInstance) {
+        this.doughnutChartInstance.destroy();
+      }
+
+      // Create new chart
+      const ctx = this.$refs.doughnutChart.getContext('2d');
+      this.doughnutChartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels: labels,
+          datasets: [{
+            data: data,
+            backgroundColor: colors
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              display: true,
+              position: 'bottom'
+            }
+          }
+        }
+      });
     },
 
     async exportPDF() {
@@ -167,7 +193,6 @@ export default {
         const imgData = canvas.toDataURL('image/png');
         const pdf = new jsPDF();
         
-        // Add image with better sizing
         const imgWidth = 190;
         const imgHeight = (canvas.height * imgWidth) / canvas.width;
         pdf.addImage(imgData, 'PNG', 10, 10, imgWidth, imgHeight);
@@ -181,12 +206,25 @@ export default {
       }
     }
   },
+
   mounted() {
     this.fetchAnalyticsData();
+  },
+
+  beforeUnmount() {
+    // Clean up chart instances
+    if (this.lineChartInstance) {
+      this.lineChartInstance.destroy();
+    }
+    if (this.doughnutChartInstance) {
+      this.doughnutChartInstance.destroy();
+    }
   }
 }
 </script>
 
 <style scoped>
-canvas { height: 300px !important; }
+canvas {
+  max-height: 300px !important;
+}
 </style>

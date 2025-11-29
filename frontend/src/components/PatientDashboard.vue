@@ -12,9 +12,6 @@
         <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#historyModal">
           <i class="bi bi-journal-medical"></i> Medical History
         </button>
-        <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#bookingModal">
-          <i class="bi bi-calendar-plus"></i> Book Appointment
-        </button>
       </div>
     </div>
 
@@ -28,7 +25,7 @@
           <div class="card-body">
             <div v-if="appointments.length === 0" class="text-center py-5 text-muted">
               <i class="bi bi-calendar-x display-4"></i>
-              <p class="mt-2">No upcoming appointments. <a href="#" @click.prevent="openBookingModal">Book one now!</a></p>
+              <p class="mt-2">No upcoming appointments.</p>
             </div>
             <div v-else class="list-group list-group-flush">
               <div v-for="appt in appointments" :key="appt.id" class="list-group-item d-flex justify-content-between align-items-center">
@@ -101,9 +98,14 @@
                     <h6 class="card-title text-primary">{{ doctor.name }}</h6>
                     <p class="card-text">{{ doctor.specialization }}</p>
                     <p class="text-muted small">Fee: ₹{{ doctor.consultation_fee }} | Slots: {{ doctor.total_available_slots }}</p>
-                    <button class="btn btn-sm btn-success" @click="selectDoctor(doctor.id)">
-                      <i class="bi bi-calendar-check"></i> View Availability & Book
-                    </button>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-sm btn-outline-info" @click="showDoctorDetails(doctor)">
+                          <i class="bi bi-info-circle"></i> Details
+                        </button>
+                        <button class="btn btn-sm btn-success" @click="selectDoctor(doctor.id)">
+                          <i class="bi bi-calendar-check"></i> Check Availability
+                        </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -260,6 +262,56 @@
         </div>
       </div>
     </div>
+    
+    <!-- Doctor Details Modal -->
+    <div class="modal fade" id="doctorDetailsModal" tabindex="-1">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header border-0">
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body text-center py-4">
+            <!-- Doctor Avatar -->
+            <div class="mb-3">
+              <i class="bi bi-person-circle" style="font-size: 80px; color: #6c757d;"></i>
+            </div>
+
+            <!-- Doctor Info -->
+            <h4 class="fw-bold mb-1">{{ selectedDoctorDetails.name }}</h4>
+            <p class="text-muted mb-1">MBBS, DM - {{ selectedDoctorDetails.specialization }}</p>
+            <p class="text-muted mb-3">Medical {{ selectedDoctorDetails.specialization }}ist</p>
+            
+            <!-- Experience -->
+            <p class="mb-1">
+              <strong>{{ selectedDoctorDetails.experience_years || 8 }} Years Experience Overall</strong>
+            </p>
+            <p class="text-muted small">
+              ({{ (selectedDoctorDetails.experience_years || 8) - 3 }} years as specialist)
+            </p>
+
+            <!-- Bio -->
+            <div class="text-start mt-4 px-3">
+              <p class="text-muted">
+                Dr. {{ selectedDoctorDetails.name?.split(' ').pop() || 'mnop' }} is a Medical 
+                {{ selectedDoctorDetails.specialization }}ist in India and has an experience of 
+                {{ selectedDoctorDetails.experience_years || 20 }} years in this field.
+              </p>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="d-flex gap-2 justify-content-center mt-4">
+              <button class="btn btn-outline-primary" @click="viewAvailabilityFromDetails" data-bs-dismiss="modal">
+                check availability
+              </button>
+              <button class="btn btn-outline-secondary" data-bs-dismiss="modal">
+                Go Back
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
   </div>
 </template>
 
@@ -287,6 +339,13 @@ export default {
         pin_code: '',
         blood_group: '',
         emergency_contact: ''
+      },
+      selectedDoctorDetails: {
+        id: null,
+        name: '',
+        specialization: '',
+        experience_years: 0,
+        consultation_fee: 0
       }
     };
   },
@@ -408,16 +467,42 @@ export default {
     },
 
 
-    // 9. Export History (Async Job Trigger)
-    async exportHistory() {
+    // 9. Export History (Client-Side CSV)
+    exportHistory() {
       try {
-        // Triggers Celery job and returns task ID
-        const res = await this.$axios.post('/api/patient/history/export', {});
-        alert(`Export started! Task ID: ${res.data.task_id}. You'll receive an email when ready.`);
+        if (this.history.length === 0) {
+          alert('No history data to export');
+          return;
+        }
+
+        // Create CSV content
+        let csv = 'Date,Time,Doctor,Status,Diagnosis,Prescription,Notes\n';
+        
+        this.history.forEach(item => {
+          // Escape quotes in data
+          const escape = (str) => `"${String(str || '-').replace(/"/g, '""')}"`;
+          
+          csv += `${escape(item.date)},${escape(item.time)},${escape(item.doctor)},${escape(item.status)},${escape(item.diagnosis)},${escape(item.prescription)},${escape(item.notes)}\n`;
+        });
+
+        // Create and download file
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `medical_history_${new Date().toISOString().split('T')[0]}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+
+        alert('Medical history exported successfully!');
       } catch (err) {
-        alert('Export failed');
+        console.error('Export error:', err);
+        alert('Export failed: ' + (err.message || 'Unknown error'));
       }
     },
+
 
     // 10. Update Profile
     async updateProfile() {
@@ -431,6 +516,44 @@ export default {
       } catch (err) {
         alert('Update failed');
       }
+    },
+
+    async fetchProfile() {
+  try {
+    const res = await this.$axios.get('/api/patient/profile');
+  this.profileForm = res.data;
+   } catch (err) {
+   // fallback (populate at least name/email from store if API fails)
+   this.profileForm = {
+     name: this.$store.state.name || '',
+     email: this.$store.state.username || '',
+     mobile: '',
+      address: '',
+      pin_code: '',
+      blood_group: '',
+      emergency_contact: ''
+    };
+  }
+},
+
+
+    // Show Doctor Details Modal
+    showDoctorDetails(doctor) {
+      this.selectedDoctorDetails = {
+        id: doctor.id,
+        name: doctor.name,
+        specialization: doctor.specialization,
+        experience_years: doctor.experience_years || 8,
+        consultation_fee: doctor.consultation_fee
+      };
+      
+      const modal = new Modal(document.getElementById('doctorDetailsModal'));
+      modal.show();
+    },
+
+    // View availability from details modal
+    viewAvailabilityFromDetails() {
+      this.selectDoctor(this.selectedDoctorDetails.id);
     },
 
     // Helpers
@@ -461,18 +584,16 @@ export default {
       }
     }
   },
-  mounted() {
-    this.fetchDashboard();
-    // Load initial profile for edit modal
-    this.profileForm = {
-      name: this.$store.state.name,
-      email: this.$store.state.username, // Assuming username is email
-      mobile: '', // Fetch if needed
-      address: '',
-      pin_code: '',
-      blood_group: '',
-      emergency_contact: ''
-    };
+
+  async mounted() {
+    // Load Profile from backend
+    await this.fetchDashboard();
+
+    // Refresh profile when opening the profile modal
+    document.getElementById('profileModal').addEventListener('shown.bs.modal', async () => {
+        await this.fetchProfile();
+      });
+
     // Listen for history modal open
     document.getElementById('historyModal').addEventListener('shown.bs.modal', () => {
       if (this.history.length === 0) this.fetchHistory();

@@ -103,3 +103,10 @@ dist/
 Thumbs.db
 ehthumbs.db
 Desktop.ini
+
+# Celery
+celerybeat-schedule
+celerybeat-schedule.db
+celerybeat-schedule-shm
+celerybeat-schedule-wal
+celerybeat.pid

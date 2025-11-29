@@ -37,21 +37,20 @@ def create_app():
     celery_app = app.extensions["celery"]
 
     # Configure Celery Beat Schedule within the factory or at module level AFTER definition
-    celery_app.conf.beat_schedule = {
-        'daily-reminder-8am': {
-            # Ensure task name is correct, likely 'utils.tasks.send_daily_appointment_reminders'
-            'task': 'utils.tasks.send_daily_appointment_reminders', 
-            'schedule': crontab(hour=8, minute=0), # Use crontab for accuracy
-            'args': (),
+    celery_app.conf.update(
+        CELERYBEAT_SCHEDULE={
+            'daily-reminder-8am': {
+                'task': 'utils.tasks.send_daily_appointment_reminders', 
+                'schedule': crontab(hour=8, minute=0),
+                'args': (),
+            },
+            'monthly-doctor-report': {
+                'task': 'utils.tasks.generate_monthly_doctor_report',
+                'schedule': crontab(day_of_month=1, hour=9, minute=0),
+            }
         },
-        'monthly-doctor-report': {
-            # Ensure task name is correct, likely 'utils.tasks.generate_monthly_doctor_report'
-            'task': 'utils.tasks.generate_monthly_doctor_report',
-            'schedule': crontab(day_of_month=1, hour=9, minute=0), # Run on the 1st of the month
-        }
-    }
-    celery_app.conf.timezone = 'Asia/Kolkata'
-
+        CELERY_TIMEZONE='Asia/Kolkata'
+    )
 
     # Register Blueprints
     app.register_blueprint(auth_bp)

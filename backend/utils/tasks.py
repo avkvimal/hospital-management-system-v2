@@ -182,7 +182,7 @@ def export_patient_history_csv(self, patient_id, email, name):
         writer.writerow(['Date', 'Time', 'Doctor', 'Status', 'Diagnosis', 'Prescription', 'Notes'])
 
         for appt in appointments:
-            treatment = appt.treatments.first() if appt.treatments else None 
+            treatment = appt.treatments[0] if appt.treatments else None 
             doctor_name = appt.doctor.user.name if appt.doctor and appt.doctor.user else "Unknown"
             
             writer.writerow([

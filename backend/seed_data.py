@@ -51,12 +51,12 @@ def seed_database():
 
         # 3. DOCTORS
         doctors_data = [
-            ('doctor', 'Dr. John Doe', 'Cardiology', 'DOC-001', '9812345670', 1200.0),
-            ('drstrange', 'Dr. Stephen Strange', 'Neurology', 'DOC-002', '9823456781', 1500.0),
-            ('drhouse', 'Dr. Gregory House', 'Oncology', 'DOC-003', '9834567892', 1800.0),
-            ('drsmith', 'Dr. Emily Smith', 'Dermatology', 'DOC-004', '9845678903', 900.0),
-            ('drbones', 'Dr. Leonard McCoy', 'Orthopedics', 'DOC-005', '9856789014', 1100.0),
-            ('drbanner', 'Dr. Bruce Banner', 'Pediatrics', 'DOC-006', '9867890125', 800.0),
+            ('doctor', 'Dr. John Doe', 'Cardiology', 'DOC-001', '9812345670', 1200.0, 22),
+            ('dravkvimal', 'Dr. A V K Vimal', 'Neurology', 'DOC-002', '9823456781', 1500.0, 18),
+            ('drhouse', 'Dr. Gregory House', 'Oncology', 'DOC-003', '9834567892', 1800.0, 7),
+            ('drsmith', 'Dr. Emily Smith', 'Dermatology', 'DOC-004', '9845678903', 900.0, 6),
+            ('drbones', 'Dr. Leonard McCoy', 'Orthopedics', 'DOC-005', '9856789014', 1100.0, 9),
+            ('drzipp', 'Dr. Zipporah', 'Pediatrics', 'DOC-006', '9867890125', 800.0, 18),
         ]
 
         # Helper to generate availability for next 7 days (New List Format)
@@ -73,14 +73,14 @@ def seed_database():
             return avail_list
 
         doc_objs = []
-        for uname, name, dept, code, mobile, fee in doctors_data:
+        for uname, name, dept, code, mobile, fee, exp in doctors_data:
             user = User(
                 username=uname,
                 email=f'{uname}@hms.com',
                 password_hash=generate_password_hash(f'{uname}123'),
                 name=name,
                 mobile=mobile,
-                pin_code='110001',
+                pin_code='600001',
                 address=f"{name}'s Clinic",
                 role='doctor'
             )
@@ -93,7 +93,7 @@ def seed_database():
                 department_id=dept_objs[dept].id,
                 specialization=dept,
                 consultation_fee=fee,
-                experience_years=8,
+                experience_years=exp,
                 availability=generate_availability()
             )
             db.session.add(doctor)

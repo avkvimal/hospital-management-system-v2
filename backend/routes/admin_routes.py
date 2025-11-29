@@ -107,48 +107,60 @@ def add_doctor(current_user):
 @token_required
 @role_required('admin')
 def update_doctor(current_user, doctor_id):
-    doctor = Doctor.query.get_or_404(doctor_id)
-    user = User.query.get(doctor.user_id)
-    data = request.get_json()
+    try:
+        doctor = Doctor.query.get_or_404(doctor_id)
+        user = User.query.get(doctor.user_id)
+        data = request.get_json()
 
-    user.name = data.get('name', user.name)
-    user.mobile = data.get('mobile', user.mobile)
-    user.email = data.get('email', user.email)
-    doctor.specialization = data.get('specialization', doctor.specialization)
-    doctor.experience_years = data.get('experience_years', doctor.experience_years)
-    doctor.consultation_fee = data.get('consultation_fee', doctor.consultation_fee)
-    
-    db.session.commit()
-    
-    cache = current_app.extensions.get('cache')
-    if cache:
-        cache.delete_memoized(search_doctors)
-        logger.info("Cache cleared after updating doctor")
-    
-    return jsonify({'msg': 'Doctor updated successfully'}), 200
+        # Update user fields
+        if 'name' in data:
+            user.name = data['name']
+        if 'mobile' in data:
+            user.mobile = data['mobile']
+        if 'email' in data:
+            user.email = data['email']
+        
+        # Update doctor fields
+        if 'specialization' in data:
+            doctor.specialization = data['specialization']
+        if 'experience_years' in data:
+            doctor.experience_years = int(data['experience_years'])
+        if 'consultation_fee' in data:
+            doctor.consultation_fee = float(data['consultation_fee'])
+        
+        db.session.commit()
+        
+        return jsonify({'msg': 'Doctor updated successfully'}), 200
+        
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'msg': 'Update failed', 'error': str(e)}), 500
 
 @admin_bp.route('/api/admin/doctor/<int:doctor_id>', methods=['DELETE'])
 @token_required
 @role_required('admin')
 def remove_doctor(current_user, doctor_id):
-    doctor = Doctor.query.get_or_404(doctor_id)
-    user = User.query.get(doctor.user_id)
-    
     try:
+        doctor = Doctor.query.get_or_404(doctor_id)
+        user = User.query.get(doctor.user_id)
+        
+        # Delete in correct order: doctor first, then user
         db.session.delete(doctor)
+        db.session.flush()  # Force delete doctor first
+        
         if user:
             db.session.delete(user)
+        
         db.session.commit()
         
-        cache = current_app.extensions.get('cache')
-        if cache:
-            cache.delete_memoized(search_doctors)
-            logger.info("Cache cleared after removing doctor")
+        return jsonify({'msg': 'Doctor removed successfully'}), 200
         
-        return jsonify({'msg': 'Doctor removed'}), 200
     except Exception as e:
         db.session.rollback()
-        return jsonify({'msg': 'Cannot delete doctor (likely has active appointments)'}), 400
+        error_msg = str(e)
+        if 'FOREIGN KEY constraint failed' in error_msg:
+            return jsonify({'msg': 'Cannot delete doctor with active appointments'}), 400
+        return jsonify({'msg': 'Delete failed', 'error': error_msg}), 500
 
 @admin_bp.route('/api/admin/doctors/search', methods=['GET'])
 @token_required
@@ -156,15 +168,7 @@ def remove_doctor(current_user, doctor_id):
 def search_doctors(current_user):
     q = request.args.get('q', '')
     
-    cache = current_app.extensions.get('cache')
-    cache_key = f"admin_doctors_search_{q}"
-    
-    if cache:
-        cached_result = cache.get(cache_key)
-        if cached_result:
-            logger.info(f"Cache HIT: {cache_key}")
-            return jsonify(cached_result)
-    
+    # Direct database query
     doctors = Doctor.query.join(User).filter(
         (User.name.ilike(f"%{q}%")) | 
         (Doctor.doctor_code.ilike(f"%{q}%")) |
@@ -183,10 +187,6 @@ def search_doctors(current_user):
         "is_blacklisted": d.user.is_blacklisted
     } for d in doctors]
     
-    if cache:
-        cache.set(cache_key, result, timeout=300)
-        logger.info(f"Cache SET: {cache_key}")
-    
     return jsonify(result)
 
 # PATIENT MANAGEMENT
@@ -194,41 +194,54 @@ def search_doctors(current_user):
 @token_required
 @role_required('admin')
 def update_patient(current_user, id):
-    from models.patient import PatientProfile
-    patient_profile = PatientProfile.query.get_or_404(id)
-    user = User.query.get(patient_profile.user_id)
-    data = request.get_json()
+    try:
+        from models.patient import PatientProfile
+        patient_profile = PatientProfile.query.get_or_404(id)
+        user = User.query.get(patient_profile.user_id)
+        data = request.get_json()
 
-    user.name = data.get('name', user.name)
-    user.mobile = data.get('mobile', user.mobile)
-    user.email = data.get('email', user.email)
-    
-    db.session.commit()
-    
-    cache = current_app.extensions.get('cache')
-    if cache:
-        cache.delete_memoized(search_patients)
-        logger.info("Cache cleared after updating patient")
-    
-    return jsonify({'msg': 'Patient updated successfully'})
+        # Update only provided fields
+        if 'name' in data:
+            user.name = data['name']
+        if 'mobile' in data:
+            user.mobile = data['mobile']
+        if 'email' in data:
+            user.email = data['email']
+        
+        db.session.commit()
+        
+        return jsonify({'msg': 'Patient updated successfully'}), 200
+        
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'msg': 'Update failed', 'error': str(e)}), 500
 
 @admin_bp.route('/api/admin/patient/<int:id>', methods=['DELETE'])
 @token_required
 @role_required('admin')
 def remove_patient(current_user, id):
-    from models.patient import PatientProfile
-    profile = PatientProfile.query.get_or_404(id)
-    user = User.query.get(profile.user_id)
-    db.session.delete(profile)
-    db.session.delete(user)
-    db.session.commit()
-    
-    cache = current_app.extensions.get('cache')
-    if cache:
-        cache.delete_memoized(search_patients)
-        logger.info("Cache cleared after removing patient")
-    
-    return jsonify({'msg': 'Deleted'})
+    try:
+        from models.patient import PatientProfile
+        profile = PatientProfile.query.get_or_404(id)
+        user = User.query.get(profile.user_id)
+        
+        # Delete in correct order
+        db.session.delete(profile)
+        db.session.flush()
+        
+        if user:
+            db.session.delete(user)
+        
+        db.session.commit()
+        
+        return jsonify({'msg': 'Patient deleted successfully'}), 200
+        
+    except Exception as e:
+        db.session.rollback()
+        error_msg = str(e)
+        if 'FOREIGN KEY constraint failed' in error_msg:
+            return jsonify({'msg': 'Cannot delete patient with active appointments'}), 400
+        return jsonify({'msg': 'Delete failed', 'error': error_msg}), 500
 
 @admin_bp.route('/api/admin/patients/search', methods=['GET'])
 @token_required
@@ -236,15 +249,7 @@ def remove_patient(current_user, id):
 def search_patients(current_user):
     q = request.args.get('q', '')
     
-    cache = current_app.extensions.get('cache')
-    cache_key = f"admin_patients_search_{q}"
-    
-    if cache:
-        cached_result = cache.get(cache_key)
-        if cached_result:
-            logger.info(f"Cache HIT: {cache_key}")
-            return jsonify(cached_result)
-    
+    # Direct database query
     from models.patient import PatientProfile
     query = PatientProfile.query.join(User)
     
@@ -261,10 +266,6 @@ def search_patients(current_user):
         "is_blacklisted": p.user.is_blacklisted
     } for p in patients]
     
-    if cache:
-        cache.set(cache_key, result, timeout=300)
-        logger.info(f"Cache SET: {cache_key}")
-    
     return jsonify(result)
 
 @admin_bp.route('/api/admin/patient/<int:patient_id>/history', methods=['GET'])
@@ -276,7 +277,7 @@ def get_patient_history(current_user, patient_id):
     history = []
     visit_counter = len(appts)
     for appt in appts:
-        treatment = appt.treatments.first() if appt.treatments else None
+        treatment = appt.treatments[0] if appt.treatments else None
         diagnosis = 'Pending'
         prescription = 'Pending'
         medicines = 'Pending'
@@ -320,7 +321,7 @@ def appointments_history(current_user):
         doc_name = appt.doctor.user.name if (appt.doctor and appt.doctor.user) else "Unknown"
         pat_name = appt.patient_profile.user.name if (appt.patient_profile and appt.patient_profile.user) else "Unknown"
         dept_name = appt.doctor.department.name if (appt.doctor and appt.doctor.department) else "General"
-        treatment = appt.treatments.first() if appt.treatments else None
+        treatment = appt.treatments[0] if appt.treatments else None
         pat_id = appt.patient_profile.id if appt.patient_profile else None
 
         results.append({
@@ -368,7 +369,7 @@ def export_appointments_csv(current_user):
         doc_name = appt.doctor.user.name if (appt.doctor and appt.doctor.user) else "Unknown"
         pat_name = appt.patient_profile.user.name if (appt.patient_profile and appt.patient_profile.user) else "Unknown"
         dept_name = appt.doctor.department.name if (appt.doctor and appt.doctor.department) else "General"
-        treatment = appt.treatments.first() if appt.treatments else None
+        treatment = appt.treatments[0] if appt.treatments else None
         
         writer.writerow([
             appt.id,
