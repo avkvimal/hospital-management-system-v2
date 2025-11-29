@@ -15,6 +15,13 @@ class Treatment(db.Model):
     prescription = db.Column(db.Text, nullable=True) 
     
     notes = db.Column(db.Text, nullable=True)
+    
+    # Additional required fields for treatment management
+    treatment_date = db.Column(db.Date, nullable=True)
+    
+    follow_up_required = db.Column(db.Boolean, default=False, nullable=False)
+    
+    follow_up_date = db.Column(db.Date, nullable=True)
 
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

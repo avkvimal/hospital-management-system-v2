@@ -1,7 +1,7 @@
 # backend/celery_utils.py
 from celery import Celery
 from flask import Flask
-from celery.schedules import crontab
+# from celery.schedules import crontab # No longer needed here
 
 def make_celery(app: Flask):
     """
@@ -15,22 +15,13 @@ def make_celery(app: Flask):
         include=['utils.tasks']  
     )
     
+    # Update Celery config from Flask config (uses uppercase keys like CELERY_TIMEZONE)
     celery.conf.update(app.config)
-    celery.conf.timezone = 'Asia/Kolkata' 
     
-    # Beat Schedule
-    celery.conf.CELERYBEAT_SCHEDULE = {
-        'send-daily-reminders': {
-            'task': 'utils.tasks.send_daily_appointment_reminders', 
-            'schedule': crontab(hour=7, minute=0),
-        },
-        'monthly-report-job': {
-            'task': 'utils.tasks.generate_monthly_doctor_report',
-            'schedule': crontab(day_of_month=1, hour=1, minute=0),
-        },
-    }
-
     class ContextTask(celery.Task):
+        """
+        Custom Task class that wraps execution within a Flask application context.
+        """
         def __call__(self, *args, **kwargs):
             with app.app_context():
                 return self.run(*args, **kwargs)

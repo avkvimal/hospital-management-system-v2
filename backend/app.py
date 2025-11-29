@@ -1,14 +1,14 @@
 from flask import Flask, jsonify
 import os
 from config import Config
+from flask_jwt_extended import JWTManager
 from utils.celery_utils import make_celery
-from controllers.extensions import db, mail, cors
+from controllers.extensions import db, mail, cors, limiter
 from flask_caching import Cache  # For Redis caching
+from celery.schedules import crontab # Import crontab
 
 from routes import auth_bp, patient_bp, doctor_bp, admin_bp
 from models import User, Doctor, PatientProfile
-
-from utils.tasks import send_daily_appointment_reminders, generate_monthly_doctor_report
 
 def create_app():
     app = Flask(__name__)
@@ -18,6 +18,10 @@ def create_app():
     db.init_app(app)
     mail.init_app(app)
     cors.init_app(app, resources={r"/*": {"origins": "*"}})
+    limiter.init_app(app)
+    
+    # Initialize JWT
+    jwt = JWTManager(app)
 
     # Initialize Caching with Redis
     cache = Cache(app, config={
@@ -29,6 +33,25 @@ def create_app():
 
     # Initialize Celery
     app.extensions["celery"] = make_celery(app)
+    # Get the celery instance reference
+    celery_app = app.extensions["celery"]
+
+    # Configure Celery Beat Schedule within the factory or at module level AFTER definition
+    celery_app.conf.beat_schedule = {
+        'daily-reminder-8am': {
+            # Ensure task name is correct, likely 'utils.tasks.send_daily_appointment_reminders'
+            'task': 'utils.tasks.send_daily_appointment_reminders', 
+            'schedule': crontab(hour=8, minute=0), # Use crontab for accuracy
+            'args': (),
+        },
+        'monthly-doctor-report': {
+            # Ensure task name is correct, likely 'utils.tasks.generate_monthly_doctor_report'
+            'task': 'utils.tasks.generate_monthly_doctor_report',
+            'schedule': crontab(day_of_month=1, hour=9, minute=0), # Run on the 1st of the month
+        }
+    }
+    celery_app.conf.timezone = 'Asia/Kolkata'
+
 
     # Register Blueprints
     app.register_blueprint(auth_bp)
@@ -43,14 +66,34 @@ def create_app():
     with app.app_context():
         db.create_all()
         print("Database tables created.")
+        
+        # Pre-create Admin user programmatically
+        from werkzeug.security import generate_password_hash
+        admin = User.query.filter_by(role='admin').first()
+        if not admin:
+            admin_user = User(
+                username='admin',
+                email='admin@hospital.com',
+                password_hash=generate_password_hash('admin123'),
+                role='admin'
+            )
+            db.session.add(admin_user)
+            db.session.commit()
+            print("Admin user created successfully.")
+        else:
+            print("Admin user already exists.")
 
     return app
 
+# Module Level Execution 
+
 app = create_app()
-celery = app.extensions["celery"]
+# Celery is configured within create_app(), so we just get the reference
+celery = app.extensions["celery"] 
 
 # Import tasks AFTER Celery setup (avoids circular import; at module level)
-from utils.tasks import *  # Registers Celery tasks
+# This imports and registers tasks with the celery app instance configured above
+from utils.tasks import *  
 
 @app.route('/')
 def home():
@@ -66,17 +109,3 @@ def test_connection():
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
 
-celery.conf.beat_schedule = {
-    'daily-reminder-8am': {
-        'task': 'tasks.send_daily_appointment_reminders',
-        'schedule': 60 * 60 * 24,  # Every 24 hours
-        'args': (),
-        # Or use crontab: crontab(hour=8, minute=0)
-    },
-    'monthly-doctor-report': {
-        'task': 'tasks.generate_monthly_doctor_report',
-        'schedule': 60 * 60 * 24 * 30,  # Approx monthly
-        # Better: crontab(day_of_month=1, hour=9, minute=0)
-    }
-}
-celery.conf.timezone = 'Asia/Kolkata'

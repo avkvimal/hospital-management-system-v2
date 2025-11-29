@@ -50,7 +50,14 @@
                 {{ appt.prescription || '-' }}
               </td>
             </tr>
-            <tr v-if="history.length === 0">
+            <tr v-if="loading">
+              <td colspan="7" class="text-center py-4">
+                <div class="spinner-border text-primary" role="status">
+                  <span class="visually-hidden">Loading...</span>
+                </div>
+              </td>
+            </tr>
+            <tr v-else-if="history.length === 0">
               <td colspan="7" class="text-center text-muted py-4">
                 No appointment history found.
               </td>
@@ -63,33 +70,34 @@
 </template>
 
 <script>
-import axios from 'axios';
+
 
 export default {
   name: 'AdminHistory',
   data() {
     return {
-      history: []
+      history: [],
+      loading: false
     };
   },
   methods: {
     async fetchHistory() {
+      this.loading = true;
       try {
-        const res = await axios.get('http://127.0.0.1:5000/api/admin/appointments/history', {
-          headers: { Authorization: this.$store.state.token }
-        });
+        const res = await this.$axios.get('/api/admin/appointments/history');
         this.history = res.data;
       } catch (err) {
         console.error("Failed to load history", err);
+      } finally {
+        this.loading = false;
       }
     },
 
     // SECURE CSV DOWNLOAD 
     async exportCSV() {
       try {
-        const response = await axios.get('http://127.0.0.1:5000/api/admin/export/appointments/csv', {
-          headers: { Authorization: this.$store.state.token },
-          responseType: 'blob', // IMPORTANT: Tell Axios we expect a binary file
+        const response = await this.$axios.get('/api/admin/export/appointments/csv', {
+          responseType: 'blob' // Tell Axios we expect a binary file
         });
 
         // Create a fake link to force download
@@ -102,8 +110,10 @@ export default {
         
         // Clean up
         document.body.removeChild(link);
+        window.URL.revokeObjectURL(url); // Free up memory
       } catch (err) {
         alert("Failed to export CSV. Are you an Admin?");
+        console.error("CSV export error:", err);
       }
     }
   },

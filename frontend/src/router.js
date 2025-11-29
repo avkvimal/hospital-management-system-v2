@@ -1,13 +1,14 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import store from './store'  // Import Vuex store
 
-//Import your Components
-import LoginForm from './components/LoginForm.vue'
-import RegisterForm from './components/RegisterForm.vue'
-import AdminDashboard from './components/AdminDashboard.vue'
-import DoctorDashboard from './components/DoctorDashboard.vue'
-import PatientDashboard from './components/PatientDashboard.vue'
+// Import Components (adjust paths if router.js is in router/index.js)
+import LoginForm from '@/components/LoginForm.vue'
+import RegisterForm from '@/components/RegisterForm.vue'
+import AdminDashboard from '@/components/AdminDashboard.vue'
+import DoctorDashboard from '@/components/DoctorDashboard.vue'
+import PatientDashboard from '@/components/PatientDashboard.vue'
 
-// Define the Routes
+// Define Routes
 const routes = [
   { 
     path: '/', 
@@ -16,12 +17,14 @@ const routes = [
   { 
     path: '/login', 
     name: 'Login', 
-    component: LoginForm 
+    component: LoginForm,
+    meta: { requiresGuest: true }  // Only for non-logged-in users
   },
   { 
     path: '/register', 
     name: 'Register', 
-    component: RegisterForm 
+    component: RegisterForm,
+    meta: { requiresGuest: true }  // Only for non-logged-in users
   },
   
   // --- Protected Routes ---
@@ -44,7 +47,7 @@ const routes = [
     meta: { requiresAuth: true, role: 'patient' }
   },
   
-  // Catch-all 404 (Optional)
+  // Catch-all 404
   {
     path: '/:pathMatch(.*)*',
     redirect: '/login'
@@ -58,33 +61,39 @@ const router = createRouter({
 })
 
 // Navigation Guard (Security)
-// This runs before every page change
 router.beforeEach((to, from, next) => {
-  const token = localStorage.getItem('token')
-  const userRole = localStorage.getItem('role')
+  // Get auth state from Vuex store (single source of truth)
+  const isAuthenticated = store.getters.isAuthenticated
+  const userRole = store.getters.userRole
 
-  // Check if route requires auth
-  if (to.meta.requiresAuth) {
-    if (!token) {
-      // Not logged in? Go to login
-      next('/login')
-    } else {
-      // Logged in? Check if role matches
-      if (to.meta.role && to.meta.role !== userRole) {
-        // Wrong role? Redirect to their correct dashboard
-        if (userRole === 'admin') next('/admin')
-        else if (userRole === 'doctor') next('/doctor')
-        else if (userRole === 'patient') next('/patient')
-        else next('/login')
-      } else {
-        // Allowed
-        next()
-      }
-    }
-  } else {
-    // Public route (Login/Register) - allow access
-    next()
+  // Handle guest-only routes (login/register)
+  if (to.meta.requiresGuest && isAuthenticated) {
+    // Already logged in? Redirect to their dashboard
+    if (userRole === 'admin') return next('/admin')
+    if (userRole === 'doctor') return next('/doctor')
+    if (userRole === 'patient') return next('/patient')
+    return next('/login')
   }
+
+  // Handle protected routes
+  if (to.meta.requiresAuth) {
+    if (!isAuthenticated) {
+      // Not logged in? Go to login
+      return next('/login')
+    }
+    
+    // Check role-based access
+    if (to.meta.role && to.meta.role !== userRole) {
+      // Wrong role? Redirect to correct dashboard
+      if (userRole === 'admin') return next('/admin')
+      if (userRole === 'doctor') return next('/doctor')
+      if (userRole === 'patient') return next('/patient')
+      return next('/login')
+    }
+  }
+
+  // Allow navigation
+  next()
 })
 
 export default router

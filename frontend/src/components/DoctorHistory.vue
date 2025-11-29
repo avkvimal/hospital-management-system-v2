@@ -52,7 +52,7 @@
 </template>
 
 <script>
-import axios from 'axios';
+
 
 export default {
   name: 'DoctorHistory',
@@ -65,9 +65,7 @@ export default {
     // 1. Fetch History
     async fetchHistory() {
       try {
-        const res = await axios.get('http://127.0.0.1:5000/api/doctor/history', {
-          headers: { Authorization: this.$store.state.token }
-        });
+        const res = await this.$axios.get('/api/doctor/history');
         this.history = res.data;
       } catch (err) {
         console.error("Error loading history", err);

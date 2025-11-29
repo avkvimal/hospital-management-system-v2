@@ -1,8 +1,12 @@
 import os
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv() 
 
 class Config:
-    # General Settings
-    SECRET_KEY = os.environ.get("SECRET_KEY", "super-secret-key")
+    # --- General & Security Settings
+    SECRET_KEY = os.environ.get("SECRET_KEY", "super-secret-dev-key") 
 
     # Flask-SQLAlchemy Configuration
     SQLALCHEMY_DATABASE_URI = os.environ.get(
@@ -12,13 +16,13 @@ class Config:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
     # JWT Configuration
-    JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "super-jwt-key")
-    SECURITY_PASSWORD_SALT = os.environ.get("SECURITY_PASSWORD_SALT", "extra-salt")
+    JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "super-jwt-dev-key")
+    SECURITY_PASSWORD_SALT = os.environ.get("SECURITY_PASSWORD_SALT", "extra-dev-salt")
 
-    # Folder to store patient reports/images (ensure it exists on app start)
+    # File Upload Configurationcd backend
     UPLOAD_FOLDER = os.path.join(os.getcwd(), 'static/uploads')
 
-    # Redis Configuration for Caching and Celery
+    # Redis Configuration (Base URL)
     REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
     
     # Celery Configuration
@@ -29,16 +33,16 @@ class Config:
     CELERY_RESULT_SERIALIZER = 'json'
     CELERY_TIMEZONE = 'Asia/Kolkata'
 
-    # Mail Configuration (Gmail SMTP with TLS)
-    MAIL_SERVER = 'smtp.gmail.com'
+    # Mail Configuration (Yahoo SMTP with TLS)
+    MAIL_SERVER = 'smtp.mail.yahoo.com'
     MAIL_PORT = 587
     MAIL_USE_TLS = True
-    MAIL_USE_SSL = False  # TLS requires SSL=False
-    MAIL_USERNAME = os.environ.get('EMAIL_USER')  # e.g., yourapp@gmail.com
-    MAIL_PASSWORD = os.environ.get('EMAIL_PASS')  # App password for Gmail
-    MAIL_DEFAULT_SENDER = os.environ.get('EMAIL_USER', 'noreply@hms.local')  # Default sender
+    MAIL_USE_SSL = False
+    MAIL_USERNAME = os.environ.get('EMAIL_USER')  
+    MAIL_PASSWORD = os.environ.get('EMAIL_PASSWORD')
+    MAIL_DEFAULT_SENDER = os.environ.get('EMAIL_USER', 'noreply@hospital.com')
 
     # Additional for Caching (Flask-Caching with Redis)
     CACHE_TYPE = 'redis'
     CACHE_REDIS_URL = REDIS_URL
-    CACHE_DEFAULT_TIMEOUT = 300  # 5 minutes
+    CACHE_DEFAULT_TIMEOUT = 300

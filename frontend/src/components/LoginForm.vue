@@ -36,8 +36,9 @@
               </div>
 
               <div class="d-grid gap-2">
-                <button type="submit" class="btn btn-primary">
-                  Login
+                <button type="submit" class="btn btn-primary" :disabled="loading">
+                  <span v-if="loading" class="spinner-border spinner-border-sm me-2" role="status"></span>
+                  {{ loading ? 'Logging in...' : 'Login' }}
                 </button>
               </div>
 
@@ -64,46 +65,45 @@
 <script>
 export default {
   name: 'LoginForm',
-  data() {
-    return {
-      username: '',
-      password: '',
-      error: ''
-    }
-  },
+data() {
+  return {
+    username: '',
+    password: '',
+    error: '',
+    loading: false  // Add loading state
+  }
+},
   methods: {
     async handleLogin() {
-      this.error = '' // Clear previous errors
+      this.error = ''
+      this.loading = true  // Show loading
       
       try {
-        // 1. Dispatch the 'login' action defined in store.js
-        // This handles the API call AND updates the global state (Token/Role)
         await this.$store.dispatch('login', {
           username: this.username,
           password: this.password
-        });
-
-        // 2. Get the role from the store to decide where to go
-        const role = this.$store.getters.userRole;
-
-        // 3. Redirect based on the routes defined in router.js
-        if (role === 'admin') {
-          this.$router.push('/admin');
-        } else if (role === 'doctor') {
-          this.$router.push('/doctor');
-        } else if (role === 'patient') {
-          this.$router.push('/patient');
-        } else {
-          this.error = "Unknown role detected.";
+        })
+        
+        const role = this.$store.getters.userRole
+        const roleRoutes = {
+          admin: '/admin',
+          doctor: '/doctor',
+          patient: '/patient'
         }
 
+        if (roleRoutes[role]) {
+          this.$router.push(roleRoutes[role])
+        } else {
+          this.error = "Unknown role detected."
+        }
       } catch (err) {
-        // The store throws an error if login fails
         if (err.response && err.response.data) {
-          this.error = err.response.data.msg || "Invalid credentials";
+          this.error = err.response.data.msg || "Invalid credentials"
         } else {
-          this.error = "Server error. Is the backend running?";
+          this.error = "Server error. Is the backend running?"
         }
+      } finally {
+        this.loading = false  // Hide loading
       }
     }
   }

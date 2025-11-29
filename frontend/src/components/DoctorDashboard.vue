@@ -192,7 +192,6 @@
 </template>
 
 <script>
-import axios from 'axios';
 import { Modal } from 'bootstrap';
 import DoctorAvailabilityModal from './DoctorAvailabilityModal.vue'; // Ensure path matches your file structure
 
@@ -238,14 +237,12 @@ export default {
     // === API Calls ===
     async fetchDashboard() {
       try {
-        const token = this.$store.state.token;
-        const config = { headers: { 'Authentication-Token': token } }; // Flask-Security uses Authentication-Token usually, check your backend
-        
         // Using Promise.all for parallel fetching
         const [apptRes, todayRes] = await Promise.all([
-          axios.get('/api/doctor/appointments', config), // Fetches all active appointments
-          axios.get('/api/doctor/patients/today', config)
+          this.$axios.get('/api/doctor/appointments'),
+          this.$axios.get('/api/doctor/patients/today')
         ]);
+
 
         this.upcomingAppointments = apptRes.data;
         this.todayPatients = todayRes.data;
@@ -270,11 +267,8 @@ export default {
     // === Actions ===
     async startAppointment(id) {
       try {
-        await axios.put(`/api/appointment/${id}/status`, 
-          { status: 'in_progress' }, 
-          { headers: { 'Authentication-Token': this.$store.state.token } }
-        );
-        this.fetchDashboard(); // Refresh UI
+        await this.$axios.put(`/api/appointment/${id}/status`, { status: 'in_progress' });
+        this.fetchDashboard();
       } catch (err) {
         alert('Error starting appointment');
       }
@@ -283,10 +277,7 @@ export default {
     async cancelAppointment(id) {
       if (!confirm('Are you sure you want to cancel this appointment?')) return;
       try {
-        await axios.put(`/api/appointment/${id}/status`, 
-          { status: 'cancelled' }, 
-          { headers: { 'Authentication-Token': this.$store.state.token } }
-        );
+        await this.$axios.put(`/api/appointment/${id}/status`, { status: 'cancelled' });
         this.fetchDashboard();
       } catch (err) {
         alert('Error cancelling appointment');
@@ -301,15 +292,14 @@ export default {
 
         try {
             // 1. Save Treatment
-            await axios.post('/api/doctor/treatment', {
+            await this.$axios.post('/api/doctor/treatment', {
                 appointment_id: this.currentAppointmentId,
                 ...this.treatmentForm
-            }, { headers: { 'Authentication-Token': this.$store.state.token } });
+            });
 
             // 2. Mark Appointment as Completed
-            await axios.put(`/api/appointment/${this.currentAppointmentId}/status`, 
-                { status: 'completed' }, 
-                { headers: { 'Authentication-Token': this.$store.state.token } }
+            await this.$axios.put(`/api/appointment/${this.currentAppointmentId}/status`, 
+                { status: 'completed' }
             );
 
             this.treatmentModalInstance.hide();
@@ -323,9 +313,7 @@ export default {
 
     async viewPatientHistory(patientId) {
       try {
-        const res = await axios.get(`/api/patient/${patientId}/history`, {
-          headers: { 'Authentication-Token': this.$store.state.token }
-        });
+        const res = await this.$axios.get(`/api/patient/${patientId}/history`);
         this.selectedPatientHistory = res.data;
       } catch (err) {
         console.error(err);

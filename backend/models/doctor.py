@@ -19,8 +19,7 @@ class Doctor(db.Model):
     consultation_fee = db.Column(db.Float, nullable=False, default=0.0)
     
     # New field for storing availability as JSON (e.g., {'2025-11-28': ['09:00', '10:00']})
-    availability = db.Column(db.JSON, nullable=True, default=dict)
-    
+    availability = db.Column(db.JSON, nullable=True, default=list)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     # Relationships

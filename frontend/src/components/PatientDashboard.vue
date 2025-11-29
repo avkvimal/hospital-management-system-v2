@@ -264,7 +264,6 @@
 </template>
 
 <script>
-import axios from 'axios';
 import { Modal } from 'bootstrap';
 
 export default {
@@ -295,9 +294,7 @@ export default {
     // 1. Fetch Dashboard Data
     async fetchDashboard() {
       try {
-        const res = await axios.get('http://127.0.0.1:5000/api/patient/dashboard', {
-          headers: { Authorization: this.$store.state.token }
-        });
+        const res = await this.$axios.get('/api/patient/dashboard');
         this.departments = res.data.departments;
         this.appointments = res.data.appointments;
       } catch (err) {
@@ -311,10 +308,7 @@ export default {
       try {
         const params = { q: this.searchQuery };
         if (this.selectedDeptId) params.department_id = this.selectedDeptId;
-        const res = await axios.get('http://127.0.0.1:5000/api/patient/doctors/search', {
-          params,
-          headers: { Authorization: this.$store.state.token }
-        });
+        const res = await this.$axios.get('/api/patient/doctors/search', { params });
         this.doctors = res.data;
       } catch (err) {
         console.error('Search error:', err);
@@ -334,9 +328,7 @@ export default {
     async selectDoctor(doctorId) {
       this.selectedDoctor.id = doctorId;
       try {
-        const res = await axios.get(`http://127.0.0.1:5000/api/patient/doctor/${doctorId}/availability`, {
-          headers: { Authorization: this.$store.state.token }
-        });
+        const res = await this.$axios.get(`/api/patient/doctor/${doctorId}/availability`);
         this.selectedDoctor.name = res.data.doctor_name;
         this.availabilityData = res.data.availability;
         this.bookingForm.date = ''; // Reset form
@@ -362,24 +354,20 @@ export default {
     async submitBooking() {
       if (!this.bookingForm.date || !this.bookingForm.time) return;
       
-      // === FIX START: Extract Start Time from Range ===
+      // Extract Start Time from Range
       // The value is "16:00 - 21:00", we need just "16:00"
       let timePart = this.bookingForm.time;
       if (timePart.includes('-')) {
-         // Split by space or hyphen and take the first part
-         timePart = timePart.split('-')[0].trim(); 
+        timePart = timePart.split('-')[0].trim(); 
       }
-      // === FIX END ===
 
       const isoDateTime = `${this.bookingForm.date}T${timePart}:00`;
       
       try {
-        await axios.post('http://127.0.0.1:5000/api/patient/appointment', {
+        await this.$axios.post('/api/patient/appointment', {
           doctor_id: this.selectedDoctor.id,
           appointment_datetime: isoDateTime,
           reason: this.bookingForm.reason
-        }, {
-          headers: { Authorization: this.$store.state.token }
         });
         
         alert('Appointment booked successfully!');
@@ -400,9 +388,7 @@ export default {
     async cancelAppointment(id) {
       if (!confirm('Are you sure you want to cancel?')) return;
       try {
-        await axios.put(`http://127.0.0.1:5000/api/patient/appointment/${id}/cancel`, {}, {
-          headers: { Authorization: this.$store.state.token }
-        });
+        await this.$axios.put(`/api/patient/appointment/${id}/cancel`, {});
         this.fetchDashboard();
         alert('Appointment cancelled');
       } catch (err) {
@@ -413,9 +399,7 @@ export default {
     // 8. Fetch & Show History
     async fetchHistory() {
       try {
-        const res = await axios.get('http://127.0.0.1:5000/api/patient/history', {
-          headers: { Authorization: this.$store.state.token }
-        });
+        const res = await this.$axios.get('/api/patient/history');
         this.history = res.data;
       } catch (err) {
         console.error('History error:', err);
@@ -423,13 +407,12 @@ export default {
       }
     },
 
+
     // 9. Export History (Async Job Trigger)
     async exportHistory() {
       try {
-        // Assume endpoint triggers Celery job and returns task ID
-        const res = await axios.post('http://127.0.0.1:5000/api/patient/history/export', {}, {
-          headers: { Authorization: this.$store.state.token }
-        });
+        // Triggers Celery job and returns task ID
+        const res = await this.$axios.post('/api/patient/history/export', {});
         alert(`Export started! Task ID: ${res.data.task_id}. You'll receive an email when ready.`);
       } catch (err) {
         alert('Export failed');
@@ -439,9 +422,7 @@ export default {
     // 10. Update Profile
     async updateProfile() {
       try {
-        await axios.put('http://127.0.0.1:5000/api/patient/profile', this.profileForm, {
-          headers: { Authorization: this.$store.state.token }
-        });
+        await this.$axios.put('/api/patient/profile', this.profileForm);
         alert('Profile updated!');
         this.$store.commit('auth_success', { ...this.$store.state, name: this.profileForm.name }); // Update store
         // Hide modal

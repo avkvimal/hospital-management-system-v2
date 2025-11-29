@@ -22,7 +22,7 @@ class PatientProfile(db.Model):
     # To call patient.appointments to see their history
     appointments = db.relationship(
         'Appointment',
-        backref='patient_profile', # Access patient from appointment via appt.patient_profile
+        backref='patient_profile',  # CRITICAL: Must match how it's used in routes!
         lazy=True,
         foreign_keys='Appointment.patient_id',
         cascade="all, delete-orphan"

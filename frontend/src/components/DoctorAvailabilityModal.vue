@@ -69,7 +69,6 @@
 </template>
 
 <script>
-import axios from 'axios';
 import { Modal } from 'bootstrap';
 
 export default {
@@ -123,13 +122,10 @@ export default {
 
     async fetchAvailability() {
       this.isLoading = true;
-      const token = this.$store.state.token;
       
       try {
         // GET request to retrieve saved data
-        const response = await axios.get('http://127.0.0.1:5000/api/doctor/availability', {
-          headers: { 'Authorization': token }
-        });
+        const response = await this.$axios.get('/api/doctor/availability');
 
         const savedData = response.data; // Expecting: [{date: '2023-11-29', slots: ['08:00 - 12:00']}]
 
@@ -157,15 +153,7 @@ export default {
     },
 
     async saveAvailability() {
-      this.isSaving = true;
-      const token = this.$store.state.token; 
-      
-      if (!token) {
-        alert("Authentication Error: You are not logged in.");
-        this.isSaving = false;
-        return;
-      }
-
+      this.isSaving = true;     
       const availabilityPayload = this.days
         .filter(day => day.morning || day.evening)
         .map(day => ({
@@ -177,14 +165,8 @@ export default {
         }));
 
       try {
-        await axios.post('http://127.0.0.1:5000/api/doctor/availability', 
-          { availability: availabilityPayload }, 
-          { 
-            headers: { 
-              'Authorization': token, // Correct header for your backend
-              'Content-Type': 'application/json' 
-            } 
-          } 
+        await this.$axios.post('/api/doctor/availability', 
+          { availability: availabilityPayload }
         );
 
         alert('Availability updated successfully!');

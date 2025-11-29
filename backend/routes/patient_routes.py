@@ -1,8 +1,9 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from functools import wraps
 from datetime import datetime, timedelta
 import uuid
 import jwt
+import logging
 
 from config import Config
 from controllers.extensions import db
@@ -12,7 +13,9 @@ from models import User, Doctor, Department, Appointment, Treatment, PatientProf
 # Import task from separate module (avoids circular import)
 from utils.tasks import export_patient_history_csv
 
+logger = logging.getLogger(__name__)
 patient_bp = Blueprint('patient_bp', __name__)
+
 
 def patient_required(fn):
     @wraps(fn)
@@ -28,7 +31,8 @@ def patient_required(fn):
                 return jsonify({'msg': 'Unauthorized'}), 403
             
             request.user_id = payload['sub']
-        except Exception:
+        except Exception as e:
+            logger.error(f"Token decode error: {str(e)}")
             return jsonify({'msg': 'Invalid token'}), 401
         return fn(*args, **kwargs)
     return decorated
@@ -49,7 +53,6 @@ def get_dashboard():
     dept_list = [{'id': d.id, 'name': d.name} for d in departments]
 
     # 3. Fetch UPCOMING Appointments (Status = 'booked')
-    # We filter by appointments that are 'booked'
     upcoming_appts = Appointment.query.filter_by(
         patient_id=patient_id, 
         status='booked'
@@ -79,7 +82,7 @@ def search_doctors():
     q = request.args.get('q', '')
     department_id = request.args.get('department_id')
     
-    query = Doctor.query.join(User) # Join User to search by Name
+    query = Doctor.query.join(User)
     
     if department_id:
         query = query.filter(Doctor.department_id == department_id)
@@ -96,10 +99,8 @@ def search_doctors():
         avail_count = 0
         if d.availability:
             if isinstance(d.availability, list):
-                # New Format: [{"date": "...", "slots": [...]}, ...]
                 avail_count = sum(len(day.get('slots', [])) for day in d.availability)
             elif isinstance(d.availability, dict):
-                # Old Format: {"date": [...slots...]}
                 avail_count = sum(len(slots) for slots in d.availability.values())
 
         doctor_list.append({
@@ -117,14 +118,22 @@ def search_doctors():
 @patient_bp.route('/api/patient/doctor/<int:doctor_id>/availability', methods=['GET'])
 @patient_required
 def get_doctor_availability(doctor_id):
+    cache = current_app.extensions.get('cache')
+    cache_key = f"doctor_availability_{doctor_id}"
+    
+    # Check cache
+    if cache:
+        cached_result = cache.get(cache_key)
+        if cached_result:
+            logger.info(f"Cache HIT for doctor {doctor_id} availability")
+            return jsonify(cached_result)
+    
+    # Query database
     doctor = Doctor.query.get_or_404(doctor_id)
     
-    # Generate next 7 days
-    # Note: I'm keeping your hardcoded date. In production, use datetime.now()
-    current_date = datetime(2025, 11, 28) 
+    current_date = datetime.now() 
     availability_data = {}
     
-    # Get raw data from DB
     raw_av = doctor.availability or []
 
     for i in range(7):
@@ -135,14 +144,11 @@ def get_doctor_availability(doctor_id):
         slots = []
 
         if isinstance(raw_av, list):
-            # Look for the object in the list that matches the date
-            # Format: [{"date": "2025-11-28", "slots": ["08:00 - 12:00"]}]
             day_record = next((item for item in raw_av if item.get('date') == date_str), None)
             if day_record:
                 slots = day_record.get('slots', [])
         
         elif isinstance(raw_av, dict):
-            # Old Format: {"2025-11-28": ["08:00 - 12:00"]}
             slots = raw_av.get(date_str, [])
 
         availability_data[date_str] = {
@@ -150,12 +156,18 @@ def get_doctor_availability(doctor_id):
             'slots': slots
         }
     
-    return jsonify({
+    result = {
         'doctor_name': doctor.user.name,
         'specialization': doctor.specialization,
         'availability': availability_data
-    })
-
+    }
+    
+    # Cache for 5 minutes
+    if cache:
+        cache.set(cache_key, result, timeout=300)
+        logger.info(f"Cache SET for doctor {doctor_id} availability")
+    
+    return jsonify(result)
 
 # Book Appointment (Enhanced with Slot Booking)
 @patient_bp.route('/api/patient/appointment', methods=['POST'])
@@ -169,21 +181,16 @@ def book_appointment():
         return jsonify({'msg': 'Patient profile not found'}), 404
 
     doctor_id = data.get('doctor_id')
-    
-    # Expecting ISO format "2025-11-28T10:30:00"
     date_str = data.get('appointment_datetime') 
     
     try:
-        # Parse string to datetime object
         appt_datetime = datetime.fromisoformat(date_str)
     except ValueError:
         return jsonify({'msg': 'Invalid date format. Use ISO format.'}), 400
 
-    # 1. Enhanced Conflict Check (includes availability)
     if Appointment.has_conflict(doctor_id, appt_datetime):
         return jsonify({'msg': 'This time slot is unavailable or conflicts with existing appointments.'}), 409
 
-    # Generate a random code
     code = str(uuid.uuid4())[:8].upper()
 
     appointment = Appointment(
@@ -197,7 +204,6 @@ def book_appointment():
     
     db.session.add(appointment)
     
-    # 2. Book the Slot Atomically
     try:
         if not appointment.book_slot():
             db.session.rollback()
@@ -214,18 +220,14 @@ def book_appointment():
 @patient_bp.route('/api/patient/appointment/<int:appointment_id>/cancel', methods=['PUT'])
 @patient_required
 def cancel_appointment(appointment_id):
-    user_id = request.user_id  # Note: patient_id is profile ID, but filter by user_id via join if needed
+    user_id = request.user_id
     
-    # Security: Ensure patient owns this appointment (via profile.user_id)
     appt = Appointment.query.join(PatientProfile).filter(
         Appointment.id == appointment_id,
         PatientProfile.user_id == user_id
     ).first_or_404()
     
-    # 1. Restore Slot First (before status change)
     appt._restore_slot()
-    
-    # 2. Cancel
     appt.cancel()
     
     db.session.commit()
@@ -242,17 +244,13 @@ def get_history():
 
     patient_id = user.patient_profile.id
 
-    # FIX: Fetch ALL appointments (Booked, Completed, Cancelled)
-    # Removing any status filter so "Upcoming" also shows here
     all_appts = Appointment.query.filter_by(patient_id=patient_id)\
         .order_by(Appointment.appointment_datetime.desc()).all()
 
     history_list = []
     for appt in all_appts:
-        # Get treatment info if it exists
-        treatment = appt.treatments[0] if appt.treatments else None
+        treatment = appt.treatments.first() if appt.treatments else None
         
-        # Determine Diagnosis text based on status
         diag_text = treatment.diagnosis if treatment else '-'
         if appt.status == 'booked':
             diag_text = 'Upcoming'
@@ -282,7 +280,6 @@ def update_profile():
     user = User.query.get_or_404(request.user_id)
     patient_profile = user.patient_profile
     
-    # Update user fields
     if 'name' in data:
         user.name = data['name']
     if 'email' in data:
@@ -294,7 +291,6 @@ def update_profile():
     if 'pin_code' in data:
         user.pin_code = data['pin_code']
     
-    # Update patient-specific fields
     if 'blood_group' in data:
         patient_profile.blood_group = data['blood_group']
     if 'emergency_contact' in data:
@@ -304,46 +300,61 @@ def update_profile():
     return jsonify({'msg': 'Profile updated successfully'})
 
 
-# Export History as CSV (Async Job via Celery)
-@patient_bp.route('/api/patient/history/export', methods=['POST'])
-@patient_required
-def export_history_csv():
-    user = User.query.get(request.user_id)
-    if not user or not user.patient_profile:
-        return jsonify({'msg': 'Patient profile not found'}), 404
-    
-    patient_id = user.patient_profile.id
-    
-    # Trigger Celery task (no direct celery import needed)
-    task = export_patient_history_csv.delay(patient_id, user.email, user.name)
-    
-    return jsonify({
-        'msg': 'Export job started',
-        'task_id': task.id,
-        'status': task.state
-    })
-
+# Export History as CSV (Async Job via Celery) - SIMPLIFIED AND FIXED
 @patient_bp.route('/api/patient/export-csv', methods=['POST'])
 @patient_required
 def trigger_csv_export():
-    from utils.tasks import export_patient_history_csv
-    user = User.query.get(request.user_id)
-    patient_profile = user.patient_profile
-    if not patient_profile:
-        return jsonify({'msg': 'Profile not found'}), 404
+    """Trigger async CSV export task"""
+    try:
+        # Get user and patient profile
+        user = User.query.get(request.user_id)
+        if not user:
+            logger.error(f"User not found for ID: {request.user_id}")
+            return jsonify({'msg': 'User not found'}), 404
+        
+        patient_profile = user.patient_profile
+        if not patient_profile:
+            logger.error(f"Patient profile not found for user: {request.user_id}")
+            return jsonify({'msg': 'Patient profile not found'}), 404
 
-    task = export_patient_history_csv.delay(
-        patient_profile.id,
-        user.email,
-        user.name
-    )
-    return jsonify({'msg': 'Export started!', 'task_id': task.id})
+        patient_id = patient_profile.id
+        email = user.email
+        name = user.name
 
+        logger.info(f"Triggering export for patient_id={patient_id}, email={email}, name={name}")
+
+        # Trigger Celery task
+        task = export_patient_history_csv.delay(patient_id, email, name)
+        
+        logger.info(f"Task created with ID: {task.id}")
+        
+        return jsonify({
+            'msg': 'Export job started successfully',
+            'task_id': task.id,
+            'status': task.state
+        }), 202
+
+    except Exception as e:
+        logger.error(f"Error triggering export: {str(e)}", exc_info=True)
+        return jsonify({'msg': 'Failed to start export', 'error': str(e)}), 500
+
+
+# Payment route (fixed patient_id comparison)
 @patient_bp.route('/api/patient/appointment/<int:appt_id>/pay', methods=['POST'])
 @patient_required
 def pay_appointment(appt_id):
+    user_id = request.user_id
+    
+    # Get user's patient profile
+    user = User.query.get(user_id)
+    if not user or not user.patient_profile:
+        return jsonify({'msg': 'Patient profile not found'}), 404
+    
+    patient_profile_id = user.patient_profile.id
+    
+    # Get appointment and verify it belongs to this patient
     appt = Appointment.query.get_or_404(appt_id)
-    if appt.patient_id != request.user_id:
+    if appt.patient_id != patient_profile_id:
         return jsonify({'msg': 'Unauthorized'}), 403
     
     # In real app: integrate Razorpay, Stripe, etc.
@@ -351,3 +362,38 @@ def pay_appointment(appt_id):
     db.session.commit()
     
     return jsonify({'msg': 'Payment successful'})
+
+@patient_bp.route('/api/patient/history/export', methods=['POST', 'OPTIONS'])
+@patient_required
+def export_history_csv_alias():
+    """Alias for trigger_csv_export - handles old endpoint name"""
+    try:
+        user = User.query.get(request.user_id)
+        if not user:
+            logger.error(f"User not found for ID: {request.user_id}")
+            return jsonify({'msg': 'User not found'}), 404
+        
+        patient_profile = user.patient_profile
+        if not patient_profile:
+            logger.error(f"Patient profile not found for user: {request.user_id}")
+            return jsonify({'msg': 'Patient profile not found'}), 404
+
+        patient_id = patient_profile.id
+        email = user.email
+        name = user.name
+
+        logger.info(f"Triggering export (via alias) for patient_id={patient_id}, email={email}, name={name}")
+
+        task = export_patient_history_csv.delay(patient_id, email, name)
+        
+        logger.info(f"Task created with ID: {task.id}")
+        
+        return jsonify({
+            'msg': 'Export job started successfully',
+            'task_id': task.id,
+            'status': task.state
+        }), 202
+
+    except Exception as e:
+        logger.error(f"Error triggering export: {str(e)}", exc_info=True)
+        return jsonify({'msg': 'Failed to start export', 'error': str(e)}), 500

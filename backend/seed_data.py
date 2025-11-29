@@ -8,6 +8,7 @@ from models.department import Department
 from models.appointment import Appointment
 from models.treatment import Treatment
 from werkzeug.security import generate_password_hash
+import pytz
 
 def seed_database():
     with app.app_context():
@@ -61,7 +62,8 @@ def seed_database():
         # Helper to generate availability for next 7 days (New List Format)
         def generate_availability():
             avail_list = []
-            today = datetime.now(timezone.utc).date()
+            ist = pytz.timezone('Asia/Kolkata')
+            today = datetime.now(ist).date()
             for i in range(7):
                 current_day = today + timedelta(days=i)
                 avail_list.append({
@@ -136,19 +138,19 @@ def seed_database():
             db.session.add(profile)
             pat_profiles.append(profile)
 
-        db.session.commit()
+            db.session.commit()
 
         # 5. APPOINTMENTS & TREATMENTS
-        now = datetime.now(timezone.utc)
+        now = datetime.now(pytz.timezone('Asia/Kolkata'))
         appt_count = 1
 
         def create_appt(patient_idx, doctor_idx, days_offset, status='booked', paid=False):
-            nonlocal appt_count
-            
-            # Ensure time matches a valid slot start (e.g., 08:00 or 16:00)
-            # This prevents validation errors if your system checks strict slot times
+            nonlocal appt_count, pat_profiles, doc_objs
+                
             base_time = now + timedelta(days=days_offset)
-            # Force hour to 16:00:00 (Evening slot) for simplicity in seeding
+            date_str = base_time.strftime('%Y-%m-%d')
+                
+            # Use 16:00 for seeded appointments
             appt_time = base_time.replace(hour=16, minute=0, second=0, microsecond=0)
 
             appt = Appointment(
@@ -160,17 +162,41 @@ def seed_database():
                 reason="Routine Checkup" if status == 'completed' else "Consultation"
             )
             db.session.add(appt)
-            db.session.flush()
+            db.session.commit() # Commit first to get ID and relationships
 
+            if status in ['booked', 'in_progress', 'completed']:
+                doctor = doc_objs[doctor_idx]
+                # Re-fetch fresh availability
+                avail_list = doctor.availability
+                
+                # Find the day
+                for day_record in avail_list:
+                    if day_record['date'] == date_str:
+                        # Filter out the slot that matches 16:00
+                        # Matches "16:00 - 21:00" or just "16:00"
+                        original_slots = day_record['slots']
+                        new_slots = [s for s in original_slots if not s.startswith("16:00")]
+                        
+                        if len(original_slots) != len(new_slots):
+                            day_record['slots'] = new_slots
+                            # Force update
+                            Doctor.query.filter_by(id=doctor.id).update({'availability': avail_list})
+                            db.session.commit()
+                            print(f"   -> Booked & Removed slot 16:00 for Dr. {doctor.doctor_code} on {date_str}")
+        
             if status == 'completed':
-                diag = ["Hypertension", "Migraine", "Skin Allergy", "Knee Pain", "Fever", "Anxiety"][doctor_idx % 6]
-                treat = Treatment(
+                treatment = Treatment(
                     appointment_id=appt.id,
-                    diagnosis=diag,
-                    prescription="Medication advised" if "Hypertension" in diag else "Cream applied" if "Skin" in diag else "Rest & medication",
-                    notes=f"Follow-up in 15 days. | Paid: {'Yes' if paid else 'No'}"
+                    diagnosis=f"Diagnosis: {'Cardiac evaluation' if doctor_idx == 0 else 'General consultation'}",
+                    prescription=f"Medication: {'Aspirin 100mg' if doctor_idx == 0 else 'Paracetamol 500mg'}",
+                    notes=f"Patient condition stable. Follow-up in 30 days.",
+                    treatment_date=appt_time.date(),
+                    follow_up_required=True,
+                    follow_up_date=(appt_time + timedelta(days=30)).date()
                 )
-                db.session.add(treat)
+                db.session.add(treatment)
+                db.session.commit()
+                print(f"   -> Treatment created for {appt.appointment_code}")
 
             appt_count += 1
 

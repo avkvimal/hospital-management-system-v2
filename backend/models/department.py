@@ -14,13 +14,23 @@ class Department(db.Model):
     doctors = db.relationship(
         'Doctor', 
         backref='department', 
-        lazy=True, 
-        cascade='all, delete-orphan' # Warning: Deleting a department deletes all its doctors!
+        lazy=True
     )
 
     def get_doctors_count(self):
         """Get total number of doctors registered in this department"""
         return len(self.doctors)
+    
+    def can_delete(self):
+        """Check if department can be safely deleted"""
+        return self.get_doctors_count() == 0
+    
+    def safe_delete(self):
+        """Only delete if no doctors are assigned"""
+        if not self.can_delete():
+            raise ValueError(f"Cannot delete department '{self.name}': {self.get_doctors_count()} doctor(s) still assigned")
+        db.session.delete(self)
+        db.session.commit()
 
     def __repr__(self):
         return f'<Department {self.name}>'

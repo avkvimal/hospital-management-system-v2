@@ -17,7 +17,7 @@
           <button 
             @click="triggerServerExport" 
             class="btn btn-sm btn-success text-white fw-bold"
-            :disabled="isExporting"
+            :disabled="isExporting || history.length === 0"
           >
             <span v-if="isExporting">
               <span class="spinner-border spinner-border-sm me-2" role="status"></span>
@@ -39,6 +39,13 @@
         <i class="bi bi-check-circle-fill"></i>
         <strong>Export Started!</strong> You will receive your full medical history via email shortly.
         <button type="button" class="btn-close" @click="showSuccess = false"></button>
+      </div>
+
+      <!-- Error Toast -->
+      <div v-if="showError" class="alert alert-danger alert-dismissible fade show position-fixed top-0 end-0 m-4" style="z-index: 9999;" role="alert">
+        <i class="bi bi-exclamation-circle-fill"></i>
+        <strong>Export Failed!</strong> {{ errorMessage }}
+        <button type="button" class="btn-close" @click="showError = false"></button>
       </div>
 
       <div class="card-body">
@@ -85,7 +92,7 @@
 </template>
 
 <script>
-import axios from 'axios';
+
 
 export default {
   name: 'PatientHistory',
@@ -93,26 +100,26 @@ export default {
     return {
       history: [],
       isExporting: false,
-      showSuccess: false
+      showSuccess: false,
+      showError: false,
+      errorMessage: ''
     };
   },
   methods: {
     async fetchHistory() {
       try {
-        const res = await axios.get('http://127.0.0.1:5000/api/patient/history', {
-          headers: { Authorization: this.$store.state.token }
-        });
+        const res = await this.$axios.get('/api/patient/history');
         this.history = res.data;
       } catch (err) {
         console.error("Error loading history", err);
-        alert("Failed to load history. Please try again.");
+        this.showErrorToast("Failed to load history. Please try again.");
       }
     },
 
     // Instant Client-Side CSV Download
     downloadCSV() {
       if (this.history.length === 0) {
-        alert("No data to export");
+        this.showErrorToast("No data to export");
         return;
       }
 
@@ -142,23 +149,31 @@ export default {
     async triggerServerExport() {
       this.isExporting = true;
       this.showSuccess = false;
+      this.showError = false;
 
       try {
-        await axios.post(
-          'http://127.0.0.1:5000/api/patient/export-csv',
-          {},
-          { headers: { Authorization: this.$store.state.token } }
-        );
+        console.log("Sending export request to: /api/patient/export-csv");
+        
+        const response = await this.$axios.post('/api/patient/export-csv', {});
 
+        console.log("Export response:", response.data);
         this.showSuccess = true;
-        setTimeout(() => this.showSuccess = false, 8000); // Auto-hide toast
+        setTimeout(() => this.showSuccess = false, 8000);
 
       } catch (err) {
-        const msg = err.response?.data?.msg || "Export failed. Please try again.";
-        alert(msg);
+        const msg = err.response?.data?.msg || err.response?.data?.error || "Export failed. Please try again.";
+        console.error("Export error:", err);
+        this.showErrorToast(msg);
       } finally {
         this.isExporting = false;
       }
+    },
+
+
+    showErrorToast(message) {
+      this.errorMessage = message;
+      this.showError = true;
+      setTimeout(() => this.showError = false, 8000);
     },
 
     getStatusBadge(status) {
