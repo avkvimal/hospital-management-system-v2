@@ -8,7 +8,7 @@ import logging
 from config import Config
 from controllers.extensions import db, cache
 
-from models import User, Doctor, Department, Appointment, Treatment, PatientProfile
+from models import User, Doctor, Department, Appointment, Treatment, PatientProfile, Payment
 
 # Import task from separate module (avoids circular import)
 from utils.tasks import export_patient_history_csv
@@ -75,7 +75,7 @@ def get_dashboard():
     })
 
 
-# Search Doctors (Enhanced with Availability Summary)
+# Search Doctors
 @patient_bp.route('/api/patient/doctors/search', methods=['GET'])
 @patient_required
 def search_doctors():
@@ -114,140 +114,188 @@ def search_doctors():
     return jsonify(doctor_list)
 
 
-# Get Doctor Availability (For Booking UI - Next 7 Days)
+# Get Doctor Availability
+# (Manual caching with matching key for easy invalidation)
 @patient_bp.route('/api/patient/doctor/<int:doctor_id>/availability', methods=['GET'])
 @patient_required
-def get_doctor_availability(doctor_id):
-    try:
-        cache_key = f"doctor_availability_{doctor_id}"
-        
-        # Check cache - FIXED: Access cache directly from extensions
-        cached_result = cache.get(cache_key)
-        if cached_result:
-            logger.info(f"Cache HIT for doctor {doctor_id} availability")
-            return jsonify(cached_result)
-        
-        # Query database
-        doctor = Doctor.query.get(doctor_id)
-        if not doctor:
-            logger.error(f"Doctor {doctor_id} not found")
-            return jsonify({'error': 'Doctor not found', 'msg': 'Doctor not found'}), 404
-        
-        # Verify doctor has a user relationship
-        if not doctor.user:
-            logger.error(f"Doctor {doctor_id} has no associated user")
-            return jsonify({'error': 'Doctor profile incomplete', 'msg': 'Doctor profile incomplete'}), 500
-        
-        current_date = datetime.now() 
-        availability_data = {}
-        
-        # Handle null or missing availability
-        raw_av = doctor.availability
-        if raw_av is None:
-            raw_av = []
-            logger.warning(f"Doctor {doctor_id} has no availability configured")
+def get_availability(doctor_id):
+    from controllers.extensions import cache
+    cache_key = f"doctor_availability_{doctor_id}"
+    avail_data = cache.get(cache_key)
 
-        for i in range(7):
-            check_date = current_date + timedelta(days=i)
-            date_str = check_date.strftime('%Y-%m-%d')
-            day_name = check_date.strftime('%A')
-            
-            slots = []
+    if avail_data is None:
+        doctor = Doctor.query.get_or_404(doctor_id)
+        raw_avail = doctor.availability or []
 
-            try:
-                # Handle list format
-                if isinstance(raw_av, list):
-                    day_record = next((item for item in raw_av if item.get('date') == date_str), None)
-                    if day_record and 'slots' in day_record:
-                        slots = day_record.get('slots', [])
-                
-                # Handle dict format
-                elif isinstance(raw_av, dict):
-                    slots = raw_av.get(date_str, [])
-                
-                # Ensure slots is always a list
-                if not isinstance(slots, list):
-                    slots = []
-                    
-            except Exception as e:
-                logger.error(f"Error processing availability for date {date_str}: {str(e)}")
-                slots = []
+        # Normalize to list format if dict (legacy support)
+        if isinstance(raw_avail, dict):
+            normalized = []
+            for date_str, slots in raw_avail.items():
+                normalized.append({'date': date_str, 'slots': slots})
+            raw_avail = normalized
 
-            availability_data[date_str] = {
-                'day_name': day_name,
-                'slots': slots
-            }
+        # Filter to next 7 days ONLY for patients
+        from datetime import datetime, timedelta
+        today = datetime.now().date()
+        future_avail = []
         
-        result = {
-            'doctor_name': doctor.user.name,
-            'specialization': doctor.specialization or 'General Practitioner',
-            'availability': availability_data
-        }
+        for item in raw_avail:
+            if 'date' in item:
+                try:
+                    item_date = datetime.strptime(item['date'], '%Y-%m-%d').date()
+                    if today <= item_date <= (today + timedelta(days=7)):
+                        future_avail.append(item)
+                except:
+                    continue
         
-        # Cache for 5 minutes - FIXED: Access cache directly
-        try:
-            cache.set(cache_key, result, timeout=300)
-            logger.info(f"Cache SET for doctor {doctor_id} availability")
-        except Exception as e:
-            logger.warning(f"Failed to cache availability: {str(e)}")
-        
-        return jsonify(result)
-        
-    except Exception as e:
-        logger.error(f"Unexpected error in get_doctor_availability: {str(e)}", exc_info=True)
-        return jsonify({
-            'error': 'Failed to load availability',
-            'msg': 'An unexpected error occurred. Please try again later.'
-        }), 500
+        avail_data = future_avail
+        cache.set(cache_key, avail_data, timeout=60)
 
-# Book Appointment (Enhanced with Slot Booking)
-@patient_bp.route('/api/patient/appointment', methods=['POST'])
+    return jsonify({'availability': {item['date']: {'slots': item['slots']} for item in avail_data}})
+
+# Book Appointment (NEW DOCTOR-SPECIFIC ROUTE - REPLACES OLD GENERIC ONE)
+@patient_bp.route('/api/patient/doctor/<int:doctor_id>/book', methods=['POST'])
 @patient_required
-def book_appointment():
+def book_appointment(doctor_id):
     data = request.get_json()
-    user_id = request.user_id
+    print(f"📋 Received booking data: {data}")  # DEBUG
     
-    patient_profile = PatientProfile.query.filter_by(user_id=user_id).first()
-    if not patient_profile:
-        return jsonify({'msg': 'Patient profile not found'}), 404
+    required = ['date', 'slot', 'reason']
+    if not all(data.get(field) for field in required):
+        print(f"❌ Missing required fields")  # DEBUG
+        return jsonify({'msg': 'Date, slot, and reason are required'}), 400
 
-    doctor_id = data.get('doctor_id')
-    date_str = data.get('appointment_datetime') 
-    
     try:
-        appt_datetime = datetime.fromisoformat(date_str)
-    except ValueError:
-        return jsonify({'msg': 'Invalid date format. Use ISO format.'}), 400
+        # Parse date and slot
+        date_str = data['date']
+        slot = data['slot']
+        print(f"📅 Booking for: {date_str}, Slot: {slot}")  # DEBUG
+        
+        start_time_str = slot.split(' - ')[0]
+        appointment_datetime = datetime.fromisoformat(f"{date_str}T{start_time_str}:00")
+        date_obj = appointment_datetime.date()
+        print(f"⏰ Parsed datetime: {appointment_datetime}")  # DEBUG
 
-    if Appointment.has_conflict(doctor_id, appt_datetime):
-        return jsonify({'msg': 'This time slot is unavailable or conflicts with existing appointments.'}), 409
+        # Fetch doctor and patient
+        doctor = Doctor.query.get_or_404(doctor_id)
+        user = User.query.get(request.user_id)
+        if not user or not user.patient_profile:
+            print(f"❌ Patient profile not found")  # DEBUG
+            return jsonify({'msg': 'Patient profile not found'}), 404
+        patient_id = user.patient_profile.id
+        print(f"👤 Patient ID: {patient_id}, Doctor ID: {doctor_id}")  # DEBUG
 
-    code = str(uuid.uuid4())[:8].upper()
+        # Check for existing booking
+        existing_patient_booking = Appointment.query.filter(
+            Appointment.patient_id == patient_id,
+            Appointment.doctor_id == doctor_id,
+            db.func.date(Appointment.appointment_datetime) == date_obj,
+            Appointment.status.in_(['booked', 'in_progress'])
+        ).first()
+        if existing_patient_booking:
+            print(f"❌ Duplicate booking detected")  # DEBUG
+            return jsonify({'msg': 'You already have a booking with this doctor on the selected date.'}), 409
 
-    appointment = Appointment(
-        appointment_code=code,
-        patient_id=patient_profile.id,
-        doctor_id=doctor_id,
-        appointment_datetime=appt_datetime,
-        reason=data.get('reason', ''),
-        status='booked'
-    )
-    
-    db.session.add(appointment)
-    
-    try:
-        if not appointment.book_slot():
+        # Check if slot is available
+        print(f"🔍 Checking slot availability...")  # DEBUG
+        print(f"🔍 Doctor availability data: {doctor.availability}")  # DEBUG
+        
+        slot_available = doctor.has_slot_available(date_str, slot)
+        print(f"🔍 Slot available result: {slot_available}")  # DEBUG
+        
+        if not slot_available:
+            print(f"❌ Slot not available")  # DEBUG
+            return jsonify({'msg': 'Selected slot is no longer available.'}), 409
+
+        # Check capacity
+        current_count = Appointment.query.filter(
+            Appointment.doctor_id == doctor_id,
+            Appointment.status.in_(['booked', 'in_progress']),
+            Appointment.appointment_datetime == appointment_datetime
+        ).count()
+        print(f"📊 Current appointment count: {current_count}/5")  # DEBUG
+        
+        if current_count >= 5:
+            print(f"❌ Slot full")  # DEBUG
+            return jsonify({'msg': 'This slot is fully booked.'}), 409
+
+        # Create appointment
+        print(f"✅ Creating appointment...")  # DEBUG
+        appointment = Appointment(
+            patient_id=patient_id,
+            doctor_id=doctor_id,
+            appointment_datetime=appointment_datetime,
+            reason=data['reason'],
+            original_slot=slot
+        )
+        appointment.generate_code()
+        print(f"🎫 Generated code: {appointment.appointment_code}")  # DEBUG
+        
+        db.session.add(appointment)
+        db.session.flush()
+
+        # Recheck count
+        new_count = Appointment.query.filter(
+            Appointment.doctor_id == doctor_id,
+            Appointment.status.in_(['booked', 'in_progress']),
+            Appointment.appointment_datetime == appointment_datetime
+        ).count()
+        print(f"📊 New count after flush: {new_count}/5")  # DEBUG
+        
+        if new_count > 5:
+            print(f"❌ Race condition - rolling back")  # DEBUG
             db.session.rollback()
-            return jsonify({'msg': 'Slot no longer available. Please try another time.'}), 409
+            return jsonify({'msg': 'Slot was taken by another patient. Please try again.'}), 409
+
+        # Remove slot if full
+        if new_count >= 5:
+            print(f"🗑️ Removing slot from availability...")  # DEBUG
+            success = appointment.book_slot()
+            print(f"🗑️ Slot removal result: {success}")  # DEBUG
+            
+            if not success:
+                db.session.rollback()
+                print(f"❌ book_slot() failed")  # DEBUG
+                return jsonify({'msg': 'Booking failed during slot management.'}), 409
+
+        # Clear cache
+        try:
+            from controllers.extensions import cache
+            cache_key = f"doctor_availability_{doctor_id}"
+            cache.delete(cache_key)
+            print(f"🗑️ Cache cleared")  # DEBUG
+        except Exception as e:
+            print(f"⚠️ Cache clear failed: {e}")  # DEBUG
+
+        # Create payment
+        payment = Payment(
+            appointment_id=appointment.id,
+            amount=doctor.consultation_fee,
+            payment_method='online'
+        )
+        db.session.add(payment)
+        print(f"💰 Payment record created: ${doctor.consultation_fee}")  # DEBUG
+
         db.session.commit()
+        print(f"✅ Booking successful!")  # DEBUG
+
+        return jsonify({
+            'msg': 'Appointment booked successfully',
+            'id': appointment.id,
+            'code': appointment.appointment_code
+        }), 201
+
+    except ValueError as e:
+        db.session.rollback()
+        print(f"❌ ValueError: {e}")  # DEBUG
+        return jsonify({'msg': 'Invalid date or slot format.'}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({'msg': 'Booking failed due to availability issue.'}), 500
-    
-    return jsonify({'msg': 'Appointment booked successfully', 'id': appointment.id, 'code': appointment.appointment_code})
+        print(f"❌ Exception: {str(e)}")  # DEBUG
+        import traceback
+        traceback.print_exc()  # Full stack trace
+        return jsonify({'msg': f'Booking failed: {str(e)}'}), 500
 
-
-# Cancel Appointment (Enhanced with Slot Restoration)
 @patient_bp.route('/api/patient/appointment/<int:appointment_id>/cancel', methods=['PUT'])
 @patient_required
 def cancel_appointment(appointment_id):
@@ -258,36 +306,26 @@ def cancel_appointment(appointment_id):
         PatientProfile.user_id == user_id
     ).first_or_404()
     
-    appt._restore_slot()
-    appt.cancel()
+    appt.cancel() 
     
     db.session.commit()
-    return jsonify({'msg': 'Appointment cancelled and slot restored successfully'})
+    return jsonify({'msg': 'Appointment cancelled successfully'})
 
 
-# Medical History
 @patient_bp.route('/api/patient/history', methods=['GET'])
 @patient_required
 def get_history():
     user = User.query.get(request.user_id)
-    if not user or not user.patient_profile:
-        return jsonify([]), 200
+    if not user or not user.patient_profile: return jsonify([]), 200
 
-    patient_id = user.patient_profile.id
-
-    all_appts = Appointment.query.filter_by(patient_id=patient_id)\
+    all_appts = Appointment.query.filter_by(patient_id=user.patient_profile.id)\
         .order_by(Appointment.appointment_datetime.desc()).all()
 
     history_list = []
     for appt in all_appts:
         treatment = appt.treatments[0] if appt.treatments else None
+        diag = treatment.diagnosis if treatment else ('Upcoming' if appt.status == 'booked' else '-')
         
-        diag_text = treatment.diagnosis if treatment else '-'
-        if appt.status == 'booked':
-            diag_text = 'Upcoming'
-        elif appt.status == 'cancelled':
-            diag_text = 'Cancelled'
-
         history_list.append({
             'id': appt.id,
             'code': appt.appointment_code,
@@ -295,7 +333,7 @@ def get_history():
             'time': appt.appointment_datetime.strftime("%H:%M"),
             'doctor': appt.doctor.user.name if appt.doctor else "Unknown",
             'status': appt.status,
-            'diagnosis': diag_text,
+            'diagnosis': diag,
             'prescription': treatment.prescription if treatment else '-',
             'notes': treatment.notes if treatment else '-'
         })
@@ -303,145 +341,43 @@ def get_history():
     return jsonify(history_list)
 
 
-# Update Patient Profile (Optional: For Editing Profile)
-@patient_bp.route('/api/patient/profile', methods=['PUT'])
+@patient_bp.route('/api/patient/profile', methods=['PUT', 'GET'])
 @patient_required
-def update_profile():
-    data = request.get_json()
+def handle_profile():
     user = User.query.get_or_404(request.user_id)
     patient_profile = user.patient_profile
     
-    if 'name' in data:
-        user.name = data['name']
-    if 'email' in data:
-        user.email = data['email']
-    if 'mobile' in data:
-        user.mobile = data['mobile']
-    if 'address' in data:
-        user.address = data['address']
-    if 'pin_code' in data:
-        user.pin_code = data['pin_code']
-    
-    if 'blood_group' in data:
-        patient_profile.blood_group = data['blood_group']
-    if 'emergency_contact' in data:
-        patient_profile.emergency_contact = data['emergency_contact']
+    if request.method == 'GET':
+        if not patient_profile: return jsonify({'msg': 'Profile not found'}), 404
+        return jsonify({
+            'name': user.name,
+            'email': user.email,
+            'mobile': user.mobile or '',
+            'address': user.address or '',
+            'pin_code': user.pin_code or '',
+            'blood_group': patient_profile.blood_group or '',
+            'emergency_contact': patient_profile.emergency_contact or ''
+        })
+
+    data = request.get_json()
+    if 'name' in data: user.name = data['name']
+    if 'email' in data: user.email = data['email']
+    if 'mobile' in data: user.mobile = data['mobile']
+    if 'address' in data: user.address = data['address']
+    if 'pin_code' in data: user.pin_code = data['pin_code']
+    if 'blood_group' in data: patient_profile.blood_group = data['blood_group']
+    if 'emergency_contact' in data: patient_profile.emergency_contact = data['emergency_contact']
     
     db.session.commit()
     return jsonify({'msg': 'Profile updated successfully'})
 
-@patient_bp.route('/api/patient/profile', methods=['GET'])
-@patient_required
-def get_profile():
-    """Get patient profile data"""
-    user = User.query.get_or_404(request.user_id)
-    patient_profile = user.patient_profile
-    if not patient_profile:
-        return jsonify({'msg': 'Patient profile not found'}), 404
-    return jsonify({
-        'name': user.name,
-        'email': user.email,
-        'mobile': user.mobile or '',
-        'address': user.address or '',
-        'pin_code': user.pin_code or '',
-        'blood_group': patient_profile.blood_group or '',
-        'emergency_contact': patient_profile.emergency_contact or ''
-    }), 200
 
-# Export History as CSV (Async Job via Celery) - SIMPLIFIED AND FIXED
 @patient_bp.route('/api/patient/export-csv', methods=['POST'])
 @patient_required
 def trigger_csv_export():
-    """Trigger async CSV export task"""
-    try:
-        # Get user and patient profile
-        user = User.query.get(request.user_id)
-        if not user:
-            logger.error(f"User not found for ID: {request.user_id}")
-            return jsonify({'msg': 'User not found'}), 404
-        
-        patient_profile = user.patient_profile
-        if not patient_profile:
-            logger.error(f"Patient profile not found for user: {request.user_id}")
-            return jsonify({'msg': 'Patient profile not found'}), 404
-
-        patient_id = patient_profile.id
-        email = user.email
-        name = user.name
-
-        logger.info(f"Triggering export for patient_id={patient_id}, email={email}, name={name}")
-
-        # Trigger Celery task
-        task = export_patient_history_csv.delay(patient_id, email, name)
-        
-        logger.info(f"Task created with ID: {task.id}")
-        
-        return jsonify({
-            'msg': 'Export job started successfully',
-            'task_id': task.id,
-            'status': task.state
-        }), 202
-
-    except Exception as e:
-        logger.error(f"Error triggering export: {str(e)}", exc_info=True)
-        return jsonify({'msg': 'Failed to start export', 'error': str(e)}), 500
-
-
-# Payment route (fixed patient_id comparison)
-@patient_bp.route('/api/patient/appointment/<int:appt_id>/pay', methods=['POST'])
-@patient_required
-def pay_appointment(appt_id):
-    user_id = request.user_id
-    
-    # Get user's patient profile
-    user = User.query.get(user_id)
-    if not user or not user.patient_profile:
-        return jsonify({'msg': 'Patient profile not found'}), 404
-    
-    patient_profile_id = user.patient_profile.id
-    
-    # Get appointment and verify it belongs to this patient
-    appt = Appointment.query.get_or_404(appt_id)
-    if appt.patient_id != patient_profile_id:
-        return jsonify({'msg': 'Unauthorized'}), 403
-    
-    # In real app: integrate Razorpay, Stripe, etc.
-    appt.paid = True
-    db.session.commit()
-    
-    return jsonify({'msg': 'Payment successful'})
-
-@patient_bp.route('/api/patient/history/export', methods=['POST', 'OPTIONS'])
-@patient_required
-def export_history_csv_alias():
-    """Alias for trigger_csv_export - handles old endpoint name"""
     try:
         user = User.query.get(request.user_id)
-        if not user:
-            logger.error(f"User not found for ID: {request.user_id}")
-            return jsonify({'msg': 'User not found'}), 404
-        
-        patient_profile = user.patient_profile
-        if not patient_profile:
-            logger.error(f"Patient profile not found for user: {request.user_id}")
-            return jsonify({'msg': 'Patient profile not found'}), 404
-
-        patient_id = patient_profile.id
-        email = user.email
-        name = user.name
-
-        logger.info(f"Triggering export (via alias) for patient_id={patient_id}, email={email}, name={name}")
-
-        task = export_patient_history_csv.delay(patient_id, email, name)
-        
-        logger.info(f"Task created with ID: {task.id}")
-        
-        return jsonify({
-            'msg': 'Export job started successfully',
-            'task_id': task.id,
-            'status': task.state
-        }), 202
-
+        task = export_patient_history_csv.delay(user.patient_profile.id, user.email, user.name)
+        return jsonify({'msg': 'Export started', 'task_id': task.id}), 202
     except Exception as e:
-        logger.error(f"Error triggering export: {str(e)}", exc_info=True)
-        return jsonify({'msg': 'Failed to start export', 'error': str(e)}), 500
+        return jsonify({'error': str(e)}), 500

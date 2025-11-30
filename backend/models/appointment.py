@@ -1,8 +1,7 @@
 from datetime import datetime, timezone, timedelta
 import math
 import uuid
-from controllers.extensions import db, cache
-from models.doctor import Doctor
+from controllers.extensions import db
 
 class Appointment(db.Model):
     __tablename__ = 'appointments'
@@ -19,6 +18,7 @@ class Appointment(db.Model):
     reason = db.Column(db.String(255), nullable=True)
     notes = db.Column(db.Text, nullable=True)
     
+    # Stores the exact slot string (e.g., "09:00 - 09:30") for restoration
     original_slot = db.Column(db.String(50), nullable=True)
 
     treatments = db.relationship('Treatment', backref='appointment', lazy=True, cascade='all, delete-orphan')
@@ -50,9 +50,12 @@ class Appointment(db.Model):
         db.session.commit()
 
     def _restore_slot(self):
-        """Restore the slot back to doctor's availability when appointment is cancelled"""
+        """
+        Restore the slot back to doctor's availability when appointment is cancelled.
+        Only restores if the slot isn't already there (i.e., if it was previously full).
+        """
         if not self.original_slot:
-            return  # Nothing to restore
+            return
         
         date_str = self.appointment_datetime.strftime('%Y-%m-%d')
         doctor = self.doctor
@@ -60,168 +63,147 @@ class Appointment(db.Model):
         if not doctor:
             return
         
-        # Get current slots for that day
-        if isinstance(doctor.availability, list):
-            for day in doctor.availability:
-                if day['date'] == date_str:
-                    # Add slot back if not already present
-                    if self.original_slot not in day['slots']:
+        availability = doctor.availability or []
+        updated = False
+
+        # Helper to check if slot exists (fuzzy match)
+        def slot_exists(slot_list, target):
+            clean_target = target.replace(" ", "")
+            for s in slot_list:
+                if s.replace(" ", "") == clean_target:
+                    return True
+            return False
+
+        # Handle List Format
+        if isinstance(availability, list):
+            for day in availability:
+                if day.get('date') == date_str:
+                    # Only add back if it's MISSING (meaning the slot was previously full)
+                    if not slot_exists(day['slots'], self.original_slot):
                         day['slots'].append(self.original_slot)
-                        # Sort slots for better UX
                         day['slots'].sort()
+                        updated = True
                     break
-        elif isinstance(doctor.availability, dict):
-            if date_str in doctor.availability:
-                if self.original_slot not in doctor.availability[date_str]:
-                    doctor.availability[date_str].append(self.original_slot)
-                    doctor.availability[date_str].sort()
+        # Handle Dict Format
+        elif isinstance(availability, dict):
+            if date_str in availability:
+                if not slot_exists(availability[date_str], self.original_slot):
+                    availability[date_str].append(self.original_slot)
+                    availability[date_str].sort()
+                    updated = True
         
-        # Mark as modified
-        from sqlalchemy.orm.attributes import flag_modified
-        flag_modified(doctor, 'availability')
-        
-        db.session.commit()
-
-
-    def is_active(self):
-        return self.status in ['booked', 'in_progress']
-
-    def get_duration(self):
-        if not self.started_at:
-            return 0
-        end_time = self.ended_at if self.ended_at else datetime.now(timezone.utc)
-        if self.started_at.tzinfo is None: self.started_at = self.started_at.replace(tzinfo=timezone.utc)
-        if end_time.tzinfo is None: end_time = end_time.replace(tzinfo=timezone.utc)
-        return max(0, (end_time - self.started_at).total_seconds() / 60)
-
-    def calculate_cost(self):
-        base_fee = self.doctor.consultation_fee if self.doctor else 0
-        minutes = self.get_duration()
-        if minutes <= 15: return base_fee
-        extra_blocks = math.ceil((minutes - 15) / 15)
-        return base_fee + (extra_blocks * (base_fee * 0.25))
+        if updated:
+            doctor.availability = availability
+            from sqlalchemy.orm.attributes import flag_modified
+            flag_modified(doctor, 'availability')
+            db.session.commit()
 
     @staticmethod
     def has_conflict(doctor_id, check_datetime):
         """
-        Check if the requested time conflicts with:
-        1. Doctor's availability (slot must exist)
-        2. Existing appointments (no overlaps)
+        Check capacity. Returns True ONLY if 5 or more people have booked this slot.
         """
-        date_str = check_datetime.strftime('%Y-%m-%d')
-        time_str = check_datetime.strftime('%H:%M')
-        
-        doctor = Doctor.query.get(doctor_id)
-        if not doctor: 
-            return True
-        
-        available_slots = doctor.get_available_slots(date_str)
-        
-        # Check if the time exists in any slot
-        # Slots are stored as ranges like "08:00 - 12:00" or "16:00 - 21:00"
-        slot_found = False
-        for slot in available_slots:
-            # Check if time matches the START of a slot range
-            # "08:00 - 12:00" should match "08:00"
-            if ' - ' in slot:
-                slot_start = slot.split(' - ')[0].strip()
-                if slot_start == time_str:
-                    slot_found = True
-                    break
-            # Also handle exact match (if slot is stored as just "08:00")
-            elif slot == time_str:
-                slot_found = True
-                break
-        
-        if not slot_found:
-            print(f"❌ Slot not found: {time_str} not in {available_slots}")
-            return True  # Conflict: slot doesn't exist
-        
-        # Check for overlaps with existing appointments
-        start_window = check_datetime - timedelta(minutes=29)
-        end_window = check_datetime + timedelta(minutes=29)
-
-        conflict = Appointment.query.filter(
+        # Count existing CONFIRMED bookings for this exact time
+        count = Appointment.query.filter(
             Appointment.doctor_id == doctor_id,
             Appointment.status.in_(['booked', 'in_progress']),
-            Appointment.appointment_datetime.between(start_window, end_window)
-        ).first()
+            Appointment.appointment_datetime == check_datetime
+        ).count()
         
-        if conflict:
-            print(f"❌ Time conflict: Appointment already exists at {check_datetime}")
-        
-        return conflict is not None
-
+        # Conflict exists only if capacity (5) is reached
+        return count >= 5
 
     def book_slot(self):
         """
-        Removes the booked slot from doctor's availability.
-        Finds the slot range that contains the booking time and removes it.
+        Manages slot removal from doctor's availability ONLY if capacity is reached.
+        Assumes appointment is already added/flushed and capacity checks passed.
+        Returns True on success, False if removal failed (but booking still valid).
         """
         if self.status != 'booked': 
             return False
         
         date_str = self.appointment_datetime.strftime('%Y-%m-%d')
-        time_str = self.appointment_datetime.strftime('%H:%M')
-        
         doctor = self.doctor
         if not doctor: 
             return False
+
+        # Optional: Re-check count (but caller already did; this is safety)
+        current_count = Appointment.query.filter(
+            Appointment.doctor_id == doctor.id,
+            Appointment.status.in_(['booked', 'in_progress']),
+            Appointment.appointment_datetime == self.appointment_datetime
+        ).count()
+
+        if current_count < 5:
+            print(f"Booking allowed ({current_count}/5). Slot remains open.")
+            return True  # No removal needed
+
+        # --- SLOT REMOVAL LOGIC (capacity reached) ---
+        print(f"Capacity reached ({current_count}). Removing slot from availability.")
         
         available_slots = doctor.get_available_slots(date_str)
-        
-        # Find the slot range that matches the booking time
         target_slot = None
-        for slot in available_slots:
-            # Check if this is a range slot like "08:00 - 12:00"
-            if ' - ' in slot:
-                slot_start = slot.split(' - ')[0].strip()
-                if slot_start == time_str:
+
+        # Fuzzy Matching Strategy
+        if self.original_slot:
+            # 1. Exact Match
+            if self.original_slot in available_slots:
+                target_slot = self.original_slot
+            # 2. Fuzzy Match (Ignore Spaces)
+            else:
+                req_clean = self.original_slot.replace(" ", "")
+                for slot in available_slots:
+                    if slot.replace(" ", "") == req_clean:
+                        target_slot = slot
+                        break
+        
+        # 3. Fallback: Match by Time Start
+        if not target_slot:
+            time_only = self.appointment_datetime.strftime('%H:%M')
+            for slot in available_slots:
+                if slot.startswith(time_only):
                     target_slot = slot
                     break
-            # Handle exact match (if stored as "08:00")
-            elif slot == time_str:
-                target_slot = slot
-                break
-        
+
         if not target_slot:
-            print(f"❌ Cannot book: Slot {time_str} not found in {available_slots}")
-            return False  # Slot not found in availability
-        
-        print(f"Booking slot: {target_slot} on {date_str}")
-        
-        # Save original slot for restoration
+            print(f"⚠️ Warning: Could not find slot string '{self.original_slot}' to remove.")
+            return True  # Booking succeeds, but slot not closed (rare)
+
+        # Update original_slot to match DB exactly
         self.original_slot = target_slot
         
-        # Remove slot from list
-        available_slots.remove(target_slot)
+        # Remove from JSON
+        availability = doctor.availability
+        updated = False
         
-        # Update the specific day in the availability structure
-        if isinstance(doctor.availability, list):
-            for day in doctor.availability:
-                if day['date'] == date_str:
-                    day['slots'] = available_slots
-                    print(f"Updated availability for {date_str}: {available_slots}")
+        if isinstance(availability, list):
+            for day in availability:
+                if day.get('date') == date_str:
+                    if target_slot in day['slots']:
+                        day['slots'].remove(target_slot)
+                        updated = True
                     break
-        elif isinstance(doctor.availability, dict):
-            if date_str in doctor.availability:
-                doctor.availability[date_str] = available_slots
-                print(f"Updated availability for {date_str}: {available_slots}")
+        elif isinstance(availability, dict):
+            if date_str in availability:
+                if target_slot in availability[date_str]:
+                    availability[date_str].remove(target_slot)
+                    updated = True
         
-        # CRITICAL: Mark as modified to trigger SQLAlchemy update
-        from sqlalchemy.orm.attributes import flag_modified
-        flag_modified(doctor, 'availability')
+        if updated:
+            doctor.availability = availability
+            from sqlalchemy.orm.attributes import flag_modified
+            flag_modified(doctor, 'availability')
+            
+            # Clear Cache (matching key)
+            try:
+                from controllers.extensions import cache
+                cache_key = f"doctor_availability_{doctor.id}"
+                cache.delete(cache_key)
+            except:
+                pass
+            
+            print(f"Slot removed successfully.")
+        else:
+            print(f"Slot was already removed or not found.")
         
-        # Invalidate cache so patients see updated availability
-        try:
-            from controllers.extensions import cache
-            cache_key = f"doctor_availability_{doctor.id}"
-            cache.delete(cache_key)
-            print(f"Cache invalidated for doctor {doctor.id}")
-        except Exception as e:
-            print(f"Cache invalidation failed: {str(e)}")
-        
-        # Commit changes to database
-        db.session.commit()
-        
-        return True  # Booking successful
+        return True
