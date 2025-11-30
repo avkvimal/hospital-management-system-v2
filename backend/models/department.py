@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from controllers.extensions import db
+from controllers.extensions import db, cache
 
 class Department(db.Model):
     """Department model for representing a medical specialization"""

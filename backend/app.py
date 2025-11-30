@@ -3,9 +3,8 @@ import os
 from config import Config
 from flask_jwt_extended import JWTManager
 from utils.celery_utils import make_celery
-from controllers.extensions import db, mail, cors, limiter
-from flask_caching import Cache  # For Redis caching
-from celery.schedules import crontab # Import crontab
+from controllers.extensions import db, mail, cors, limiter, cache
+from celery.schedules import crontab
 
 from routes import auth_bp, patient_bp, doctor_bp, admin_bp
 from models import User, Doctor, PatientProfile
@@ -23,20 +22,15 @@ def create_app():
     # Initialize JWT
     jwt = JWTManager(app)
 
-    # Initialize Caching with Redis
-    cache = Cache(app, config={
-        'CACHE_TYPE': 'redis',
-        'CACHE_REDIS_URL': Config.REDIS_URL,
-        'CACHE_DEFAULT_TIMEOUT': 300  # 5 minutes default expiry
-    })
-    app.extensions['cache'] = cache
+    # Initialize Caching with Redis - FIXED
+    cache.init_app(app)  # Use init_app pattern like other extensions
 
     # Initialize Celery
     app.extensions["celery"] = make_celery(app)
     # Get the celery instance reference
     celery_app = app.extensions["celery"]
 
-    # Configure Celery Beat Schedule within the factory or at module level AFTER definition
+    # Configure Celery Beat Schedule
     celery_app.conf.update(
         CELERYBEAT_SCHEDULE={
             'daily-reminder-8am': {
@@ -85,13 +79,11 @@ def create_app():
     return app
 
 # Module Level Execution 
-
 app = create_app()
 # Celery is configured within create_app(), so we just get the reference
 celery = app.extensions["celery"] 
 
-# Import tasks AFTER Celery setup (avoids circular import; at module level)
-# This imports and registers tasks with the celery app instance configured above
+# Import tasks AFTER Celery setup
 from utils.tasks import *  
 
 @app.route('/')
@@ -107,4 +99,3 @@ def test_connection():
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
-

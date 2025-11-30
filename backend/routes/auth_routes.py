@@ -4,8 +4,7 @@ import jwt
 import re
 from datetime import datetime, timedelta, timezone
 from config import Config
-from controllers.extensions import db
-from controllers.extensions import db, limiter  # Import limiter from extensions
+from controllers.extensions import db, cache, limiter  # Import limiter from extensions
 
 
 from models import User, PatientProfile

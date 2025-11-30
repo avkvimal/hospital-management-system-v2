@@ -1,7 +1,7 @@
 from datetime import datetime, timezone, timedelta
 import math
 import uuid
-from controllers.extensions import db
+from controllers.extensions import db, cache
 from models.doctor import Doctor
 
 class Appointment(db.Model):
@@ -103,24 +103,39 @@ class Appointment(db.Model):
 
     @staticmethod
     def has_conflict(doctor_id, check_datetime):
+        """
+        Check if the requested time conflicts with:
+        1. Doctor's availability (slot must exist)
+        2. Existing appointments (no overlaps)
+        """
         date_str = check_datetime.strftime('%Y-%m-%d')
         time_str = check_datetime.strftime('%H:%M')
         
         doctor = Doctor.query.get(doctor_id)
-        if not doctor: return True
+        if not doctor: 
+            return True
         
         available_slots = doctor.get_available_slots(date_str)
         
-        # Check if the exact time exists OR if it matches the start of a range
+        # Check if the time exists in any slot
+        # Slots are stored as ranges like "08:00 - 12:00" or "16:00 - 21:00"
         slot_found = False
         for slot in available_slots:
-            # Matches "08:00" OR "08:00 - 12:00"
-            if slot == time_str or slot.startswith(time_str):
+            # Check if time matches the START of a slot range
+            # "08:00 - 12:00" should match "08:00"
+            if ' - ' in slot:
+                slot_start = slot.split(' - ')[0].strip()
+                if slot_start == time_str:
+                    slot_found = True
+                    break
+            # Also handle exact match (if slot is stored as just "08:00")
+            elif slot == time_str:
                 slot_found = True
                 break
         
         if not slot_found:
-            return True # If slot is NOT in doctor's availability list, it's a conflict
+            print(f"❌ Slot not found: {time_str} not in {available_slots}")
+            return True  # Conflict: slot doesn't exist
         
         # Check for overlaps with existing appointments
         start_window = check_datetime - timedelta(minutes=29)
@@ -132,29 +147,48 @@ class Appointment(db.Model):
             Appointment.appointment_datetime.between(start_window, end_window)
         ).first()
         
+        if conflict:
+            print(f"❌ Time conflict: Appointment already exists at {check_datetime}")
+        
         return conflict is not None
 
+
     def book_slot(self):
-        """Finds the correct string range in DB and removes it"""
-        if self.status != 'booked': return False
+        """
+        Removes the booked slot from doctor's availability.
+        Finds the slot range that contains the booking time and removes it.
+        """
+        if self.status != 'booked': 
+            return False
         
         date_str = self.appointment_datetime.strftime('%Y-%m-%d')
         time_str = self.appointment_datetime.strftime('%H:%M')
         
         doctor = self.doctor
-        if not doctor: return False
+        if not doctor: 
+            return False
         
         available_slots = doctor.get_available_slots(date_str)
         
-        # Find the actual range string to remove
+        # Find the slot range that matches the booking time
         target_slot = None
         for slot in available_slots:
-            if slot == time_str or slot.startswith(time_str):
+            # Check if this is a range slot like "08:00 - 12:00"
+            if ' - ' in slot:
+                slot_start = slot.split(' - ')[0].strip()
+                if slot_start == time_str:
+                    target_slot = slot
+                    break
+            # Handle exact match (if stored as "08:00")
+            elif slot == time_str:
                 target_slot = slot
                 break
         
         if not target_slot:
+            print(f"❌ Cannot book: Slot {time_str} not found in {available_slots}")
             return False  # Slot not found in availability
+        
+        print(f"Booking slot: {target_slot} on {date_str}")
         
         # Save original slot for restoration
         self.original_slot = target_slot
@@ -167,14 +201,25 @@ class Appointment(db.Model):
             for day in doctor.availability:
                 if day['date'] == date_str:
                     day['slots'] = available_slots
+                    print(f"Updated availability for {date_str}: {available_slots}")
                     break
         elif isinstance(doctor.availability, dict):
             if date_str in doctor.availability:
                 doctor.availability[date_str] = available_slots
+                print(f"Updated availability for {date_str}: {available_slots}")
         
-        # CRITICAL: Mark the doctor's availability as modified to trigger SQLAlchemy update
+        # CRITICAL: Mark as modified to trigger SQLAlchemy update
         from sqlalchemy.orm.attributes import flag_modified
         flag_modified(doctor, 'availability')
+        
+        # Invalidate cache so patients see updated availability
+        try:
+            from controllers.extensions import cache
+            cache_key = f"doctor_availability_{doctor.id}"
+            cache.delete(cache_key)
+            print(f"Cache invalidated for doctor {doctor.id}")
+        except Exception as e:
+            print(f"Cache invalidation failed: {str(e)}")
         
         # Commit changes to database
         db.session.commit()

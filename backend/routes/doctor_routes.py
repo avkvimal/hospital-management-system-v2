@@ -5,7 +5,7 @@ import pytz
 import jwt
 
 from config import Config
-from controllers.extensions import db
+from controllers.extensions import db, cache
 from models import User, Doctor, Appointment, Treatment
 
 doctor_bp = Blueprint('doctor_bp', __name__)
@@ -134,7 +134,7 @@ def update_treatment(appointment_id):
 def manage_availability():
     doctor = get_current_doctor()
 
-    # GET: Load saved availability
+    # GET: Load saved availability (returns existing dates)
     if request.method == 'GET':
         return jsonify(doctor.availability or []), 200
 
@@ -150,18 +150,60 @@ def manage_availability():
     if not isinstance(availability_data, list):
         return jsonify({'msg': 'Availability must be a list'}), 400
     
-    # Optional: Validate each day has required fields
+    # Validate each day has required fields
     for day_entry in availability_data:
         if not isinstance(day_entry, dict) or 'date' not in day_entry or 'slots' not in day_entry:
             return jsonify({'msg': 'Each day must have "date" and "slots" fields'}), 400
         if not isinstance(day_entry['slots'], list):
             return jsonify({'msg': 'Slots must be a list'}), 400
     
-    # Update availability
-    doctor.availability = availability_data
+    # CRITICAL: Merge with existing availability to preserve future dates
+    # This prevents overwriting slots that patients have already booked
+    existing_av = doctor.availability or []
+    
+    # Create a map of existing dates for quick lookup
+    existing_map = {}
+    if isinstance(existing_av, list):
+        for item in existing_av:
+            if 'date' in item:
+                existing_map[item['date']] = item
+    
+    # Update with new data (overwrites existing dates, keeps others)
+    new_dates = set()
+    for new_entry in availability_data:
+        date = new_entry['date']
+        new_dates.add(date)
+        existing_map[date] = new_entry
+    
+    # Convert back to list (keep only dates from today onwards)
+    from datetime import datetime
+    today_str = datetime.now().strftime('%Y-%m-%d')
+    
+    final_availability = [
+        entry for date, entry in existing_map.items()
+        if date >= today_str  # Remove past dates
+    ]
+    
+    # Sort by date
+    final_availability.sort(key=lambda x: x['date'])
+    
+    # Update availability in database
+    doctor.availability = final_availability
     db.session.commit()
     
-    return jsonify({'msg': 'Availability updated successfully', 'days_updated': len(availability_data)}), 200
+    # CRITICAL: Invalidate cache so patients see updated availability
+    cache_key = f"doctor_availability_{doctor.id}"
+    try:
+        cache.delete(cache_key)
+        print(f"Cache invalidated for doctor {doctor.id}")
+    except Exception as e:
+        print(f"Failed to invalidate cache: {str(e)}")
+    
+    return jsonify({
+        'msg': 'Availability updated successfully',
+        'days_updated': len(availability_data),
+        'total_days': len(final_availability)
+    }), 200
 
 # Assigned Patients
 @doctor_bp.route('/api/doctor/patients', methods=['GET'])
@@ -268,3 +310,84 @@ def profile():
         'specialization': doctor.specialization,
         'experience_years': doctor.experience_years
     })
+
+# Add Patient History entry from "Update Patient History" form
+@doctor_bp.route('/api/doctor/patient/<int:patient_id>/history', methods=['POST'])
+@doctor_required
+def add_patient_history(patient_id):
+    """
+    Doctor adds a history entry for a patient from the Update Patient History form.
+    This is stored as a Treatment linked to the latest appointment of this doctor
+    with that patient.
+    """
+    doctor = get_current_doctor()
+    if not doctor:
+        return jsonify({'error': 'Doctor profile not found'}), 404
+
+    data = request.get_json() or {}
+
+    # 1. Find the latest appointment of this doctor with this patient
+    appt = (
+        Appointment.query
+        .filter_by(doctor_id=doctor.id, patient_id=patient_id)
+        .order_by(Appointment.appointment_datetime.desc())
+        .first()
+    )
+
+    if not appt:
+        return jsonify({'error': 'No appointment found for this patient and doctor'}), 404
+
+    # 2. Either create or update a Treatment for that appointment
+    treatment = Treatment.query.filter_by(appointment_id=appt.id).first()
+
+    from_zone = pytz.timezone('Asia/Kolkata')
+    today_ist = datetime.now(from_zone).date()
+
+    # Flatten medicines coming from the form (already concatenated string)
+    medicines_text = data.get('medicines', '')
+
+    # Map form fields into diagnosis / prescription / notes
+    diagnosis = data.get('diagnosis', '')
+    prescription = data.get('prescription', '')
+    tests_done = data.get('tests_done', '')
+    visit_type = data.get('visit_type', '')
+
+    # Put extra context into notes so that history view can show them
+    extra_notes_parts = []
+    if visit_type:
+        extra_notes_parts.append(f"Visit Type: {visit_type}")
+    if tests_done:
+        extra_notes_parts.append(f"Tests Done: {tests_done}")
+    if medicines_text:
+        extra_notes_parts.append(f"Medicines: {medicines_text}")
+    extra_notes = " | ".join(extra_notes_parts)
+
+    if not treatment:
+        treatment = Treatment(
+            appointment_id=appt.id,
+            diagnosis=diagnosis or 'No Diagnosis',
+            prescription=prescription,
+            notes=extra_notes,
+            treatment_date=today_ist,
+            follow_up_required=False,
+            follow_up_date=None,
+        )
+        db.session.add(treatment)
+        msg = 'Patient history added'
+        status_code = 201
+    else:
+        treatment.diagnosis = diagnosis or treatment.diagnosis
+        treatment.prescription = prescription or treatment.prescription
+        # append/merge notes
+        if extra_notes:
+            if treatment.notes:
+                treatment.notes = f"{treatment.notes} | {extra_notes}"
+            else:
+                treatment.notes = extra_notes
+        if not treatment.treatment_date:
+            treatment.treatment_date = today_ist
+        msg = 'Patient history updated'
+        status_code = 200
+
+    db.session.commit()
+    return jsonify({'msg': msg}), status_code

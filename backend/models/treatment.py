@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from controllers.extensions import db
+from controllers.extensions import db, cache
 
 class Treatment(db.Model):
     """Treatment record for an appointment"""

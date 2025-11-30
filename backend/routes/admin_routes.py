@@ -7,7 +7,7 @@ import csv
 from io import StringIO
 
 from config import Config
-from controllers.extensions import db
+from controllers.extensions import db, cache
 from utils.auth_helpers import token_required, role_required
 
 # Importing Models

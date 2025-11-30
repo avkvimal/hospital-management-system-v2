@@ -1,7 +1,7 @@
 # Import Modules
 from datetime import datetime, timezone
 from flask_sqlalchemy import SQLAlchemy
-from controllers.extensions import db
+from controllers.extensions import db, cache
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # User Model

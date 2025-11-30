@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from app import app
-from controllers.extensions import db
+from controllers.extensions import db, cache
 from models.user import User
 from models.doctor import Doctor
 from models.patient import PatientProfile

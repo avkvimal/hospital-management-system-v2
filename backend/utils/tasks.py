@@ -4,7 +4,7 @@ from datetime import datetime, date, timedelta
 import csv
 from io import StringIO
 import logging
-from controllers.extensions import db, mail
+from controllers.extensions import db, cache, mail
 from models.appointment import Appointment
 from models.doctor import Doctor
 from models.treatment import Treatment

@@ -386,28 +386,75 @@ export default {
     // 4. Select Doctor & Fetch Availability
     async selectDoctor(doctorId) {
       this.selectedDoctor.id = doctorId;
+      
       try {
         const res = await this.$axios.get(`/api/patient/doctor/${doctorId}/availability`);
-        this.selectedDoctor.name = res.data.doctor_name;
+        
+        // Validate response structure
+        if (!res.data || !res.data.availability) {
+          throw new Error('Invalid response format from server');
+        }
+        
+        this.selectedDoctor.name = res.data.doctor_name || 'Unknown Doctor';
         this.availabilityData = res.data.availability;
-        this.bookingForm.date = ''; // Reset form
+        this.bookingForm.date = '';
         this.availableSlots = [];
+
+        // Check if doctor has ANY available slots across all 7 days
+        const hasAnySlots = Object.values(this.availabilityData).some(
+          dayData => Array.isArray(dayData.slots) && dayData.slots.length > 0
+        );
+        
+        if (!hasAnySlots) {
+          alert('No Available Slots\n\nThis doctor has no available time slots in the next 7 days.\n\nPlease try:\n• Another doctor\n• Contact the hospital directly');
+          return; // Don't open the modal
+        }
+
         // Show booking modal
-        const modal = new Modal(document.getElementById('bookingModal'));
+        const modalEl = document.getElementById('bookingModal');
+        if (!modalEl) {
+          console.error('Booking modal element not found');
+          alert('System error: Booking form not available');
+          return;
+        }
+        
+        const modal = Modal.getOrCreateInstance(modalEl);
         modal.show();
+        
       } catch (err) {
         console.error('Availability fetch error:', err);
-        alert('Failed to load availability');
+        
+        // Detailed error messages based on error type
+        let errorMsg = 'Failed to load doctor availability.\n\n';
+        
+        if (err.response) {
+          // Server responded with error
+          const status = err.response.status;
+          const data = err.response.data;
+          
+          if (status === 404) {
+            errorMsg += 'Doctor not found. They may have been removed from the system.';
+          } else if (status === 500) {
+            errorMsg += (data.msg || data.error || 'Server error. Please contact support.');
+          } else if (status === 401 || status === 403) {
+            errorMsg += 'Session expired. Please log in again.';
+            // Optionally redirect to login
+            // this.$router.push('/login');
+          } else {
+            errorMsg += (data.msg || data.error || 'Unknown error occurred.');
+          }
+        } else if (err.request) {
+          // Request made but no response
+          errorMsg += 'Cannot connect to server. Please check your internet connection.';
+        } else {
+          // Other errors
+          errorMsg += (err.message || 'An unexpected error occurred.');
+        }
+        
+        alert(errorMsg);
       }
     },
 
-    // 5. Fetch Slots for Selected Date
-    fetchAvailability() {
-      if (this.bookingForm.date) {
-        this.availableSlots = this.availabilityData[this.bookingForm.date]?.slots || [];
-        this.bookingForm.time = ''; // Reset time
-      }
-    },
 
     // 6. Submit Booking
     async submitBooking() {
@@ -452,6 +499,22 @@ export default {
         alert('Appointment cancelled');
       } catch (err) {
         alert('Cancellation failed');
+      }
+    },
+
+    fetchAvailability() {
+      if (!this.bookingForm.date) {
+        this.availableSlots = [];
+        this.bookingForm.time = '';
+        return;
+      }
+
+      const day = this.availabilityData[this.bookingForm.date];
+      this.availableSlots = (day && Array.isArray(day.slots)) ? day.slots : [];
+      this.bookingForm.time = '';
+
+      if (this.availableSlots.length === 0) {
+        console.warn('No slots available on selected date.');
       }
     },
 

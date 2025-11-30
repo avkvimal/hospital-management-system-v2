@@ -6,7 +6,7 @@ import jwt
 import logging
 
 from config import Config
-from controllers.extensions import db
+from controllers.extensions import db, cache
 
 from models import User, Doctor, Department, Appointment, Treatment, PatientProfile
 
@@ -118,56 +118,87 @@ def search_doctors():
 @patient_bp.route('/api/patient/doctor/<int:doctor_id>/availability', methods=['GET'])
 @patient_required
 def get_doctor_availability(doctor_id):
-    cache = current_app.extensions.get('cache')
-    cache_key = f"doctor_availability_{doctor_id}"
-    
-    # Check cache
-    if cache:
-        cached_result = cache.cache.get(cache_key)
+    try:
+        cache_key = f"doctor_availability_{doctor_id}"
+        
+        # Check cache - FIXED: Access cache directly from extensions
+        cached_result = cache.get(cache_key)
         if cached_result:
             logger.info(f"Cache HIT for doctor {doctor_id} availability")
             return jsonify(cached_result)
-    
-    # Query database
-    doctor = Doctor.query.get_or_404(doctor_id)
-    
-    current_date = datetime.now() 
-    availability_data = {}
-    
-    raw_av = doctor.availability or []
-
-    for i in range(7):
-        check_date = current_date + timedelta(days=i)
-        date_str = check_date.strftime('%Y-%m-%d')
-        day_name = check_date.strftime('%A')
         
-        slots = []
-
-        if isinstance(raw_av, list):
-            day_record = next((item for item in raw_av if item.get('date') == date_str), None)
-            if day_record:
-                slots = day_record.get('slots', [])
+        # Query database
+        doctor = Doctor.query.get(doctor_id)
+        if not doctor:
+            logger.error(f"Doctor {doctor_id} not found")
+            return jsonify({'error': 'Doctor not found', 'msg': 'Doctor not found'}), 404
         
-        elif isinstance(raw_av, dict):
-            slots = raw_av.get(date_str, [])
+        # Verify doctor has a user relationship
+        if not doctor.user:
+            logger.error(f"Doctor {doctor_id} has no associated user")
+            return jsonify({'error': 'Doctor profile incomplete', 'msg': 'Doctor profile incomplete'}), 500
+        
+        current_date = datetime.now() 
+        availability_data = {}
+        
+        # Handle null or missing availability
+        raw_av = doctor.availability
+        if raw_av is None:
+            raw_av = []
+            logger.warning(f"Doctor {doctor_id} has no availability configured")
 
-        availability_data[date_str] = {
-            'day_name': day_name,
-            'slots': slots
+        for i in range(7):
+            check_date = current_date + timedelta(days=i)
+            date_str = check_date.strftime('%Y-%m-%d')
+            day_name = check_date.strftime('%A')
+            
+            slots = []
+
+            try:
+                # Handle list format
+                if isinstance(raw_av, list):
+                    day_record = next((item for item in raw_av if item.get('date') == date_str), None)
+                    if day_record and 'slots' in day_record:
+                        slots = day_record.get('slots', [])
+                
+                # Handle dict format
+                elif isinstance(raw_av, dict):
+                    slots = raw_av.get(date_str, [])
+                
+                # Ensure slots is always a list
+                if not isinstance(slots, list):
+                    slots = []
+                    
+            except Exception as e:
+                logger.error(f"Error processing availability for date {date_str}: {str(e)}")
+                slots = []
+
+            availability_data[date_str] = {
+                'day_name': day_name,
+                'slots': slots
+            }
+        
+        result = {
+            'doctor_name': doctor.user.name,
+            'specialization': doctor.specialization or 'General Practitioner',
+            'availability': availability_data
         }
-    
-    result = {
-        'doctor_name': doctor.user.name,
-        'specialization': doctor.specialization,
-        'availability': availability_data
-    }
-    
-    # Cache for 5 minutes
-    if cache:
-        cache.cache.set(cache_key, result, timeout=300)
-        logger.info(f"Cache SET for doctor {doctor_id} availability")
-    
-    return jsonify(result)
+        
+        # Cache for 5 minutes - FIXED: Access cache directly
+        try:
+            cache.set(cache_key, result, timeout=300)
+            logger.info(f"Cache SET for doctor {doctor_id} availability")
+        except Exception as e:
+            logger.warning(f"Failed to cache availability: {str(e)}")
+        
+        return jsonify(result)
+        
+    except Exception as e:
+        logger.error(f"Unexpected error in get_doctor_availability: {str(e)}", exc_info=True)
+        return jsonify({
+            'error': 'Failed to load availability',
+            'msg': 'An unexpected error occurred. Please try again later.'
+        }), 500
 
 # Book Appointment (Enhanced with Slot Booking)
 @patient_bp.route('/api/patient/appointment', methods=['POST'])

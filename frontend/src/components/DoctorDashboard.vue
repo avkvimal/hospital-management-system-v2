@@ -1,75 +1,125 @@
 <template>
-  <div class="container-fluid py-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-      <h2 class="text-success">
-        <i class="bi bi-person-circle"></i> Welcome <span>{{ $store.state.name || 'Doctor' }}</span> !
-      </h2>
-      <div class="d-flex gap-2">
-        <button class="btn btn-outline-success btn-lg shadow-sm" @click="openAvailabilityModal">
-          <i class="bi bi-calendar-check"></i> Set Availability
-        </button>
-        <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#historyModal">
-          <i class="bi bi-journal-medical"></i> Appointment History
-        </button>
+  <div class="container-fluid py-4 bg-light min-vh-100">
+    <!-- Header Section (keep as is) -->
+    <div class="row mb-4">
+      <div class="col-12">
+        <div class="card border-0 shadow-sm bg-gradient bg-success text-white">
+          <div class="card-body p-4">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+              <div>
+                <h2 class="mb-1 fw-bold">
+                  <i class="bi bi-person-circle me-2"></i>Welcome, {{ $store.state.name || 'Doctor' }}!
+                </h2>
+                <p class="mb-0 opacity-75">Manage your appointments and patient care</p>
+              </div>
+              <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-light btn-lg shadow-sm" @click="openAvailabilityModal">
+                  <i class="bi bi-calendar-check me-2"></i>Set Availability
+                </button>
+                <router-link to="/patient-history" class="btn btn-outline-light btn-lg">
+                  <i class="bi bi-journal-medical me-2"></i>My History
+                </router-link>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
+    <!-- Upcoming Appointments -->
     <div class="row mb-4">
       <div class="col-12">
-        <div class="card shadow-sm border-0">
-          <div class="card-header bg-white border-0">
-            <h5 class="mb-0 text-success">
-              <i class="bi bi-calendar-event"></i> Upcoming Appointments
-            </h5>
-          </div>
-          <div class="card-body">
-            <div v-if="upcomingAppointments.length === 0" class="text-center py-5 text-muted">
-              <i class="bi bi-calendar-x display-4"></i>
-              <p class="mt-3 fs-5">No upcoming appointments scheduled.</p>
+        <div class="card border-0 shadow-sm">
+          <div class="card-header bg-white border-bottom py-3">
+            <div class="d-flex justify-content-between align-items-center">
+              <h5 class="mb-0 fw-bold text-success">
+                <i class="bi bi-calendar-event me-2"></i>Upcoming Appointments
+              </h5>
+              <span class="badge bg-success rounded-pill fs-6">{{ upcomingAppointments.length }}</span>
             </div>
+          </div>
+          <div class="card-body p-0">
+            <!-- Empty State -->
+            <div v-if="upcomingAppointments.length === 0" class="text-center py-5">
+              <i class="bi bi-calendar-x display-1 text-muted opacity-25"></i>
+              <p class="mt-3 fs-5 text-muted">No upcoming appointments scheduled.</p>
+            </div>
+            
+            <!-- Appointments Table -->
             <div v-else class="table-responsive">
-              <table class="table table-hover align-middle">
+              <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                   <tr>
-                    <th>Patient</th>
-                    <th>Date & Time</th>
-                    <th>Status</th>
-                    <th>Actions</th>
+                    <th class="border-0 py-3 ps-4">Sr No.</th>
+                    <th class="border-0 py-3">Patient Name</th>
+                    <th class="border-0 py-3">Patient History</th>
+                    <th class="border-0 py-3">Date & Time</th>
+                    <th class="border-0 py-3">Status</th>
+                    <th class="border-0 py-3 pe-4">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="appt in upcomingAppointments" :key="appt.id">
+                  <tr v-for="(appt, index) in upcomingAppointments" :key="appt.id" class="border-bottom">
+                    <td class="ps-4">{{ index + 1 }}</td>
                     <td>
-                      <strong>{{ appt.patient_name }}</strong>
-                      <br><small class="text-muted">{{ appt.patient_email }}</small>
-                    </td>
-                    <td>
-                      <div class="fw-bold">{{ formatDate(appt.date) }}</div>
-                      <div><i class="bi bi-clock"></i> {{ appt.time }}</div>
-                    </td>
-                    <td>
-                      <span class="badge px-3 py-2" :class="getStatusBadge(appt.status)">
-                        {{ appt.status.replace('_', ' ').toUpperCase() }}
-                      </span>
+                      <div class="d-flex align-items-center">
+                        <div class="bg-primary bg-opacity-10 rounded-circle p-2 me-3">
+                          <i class="bi bi-person-fill text-primary fs-5"></i>
+                        </div>
+                        <div>
+                          <div class="fw-semibold">{{ appt.patient_name }}</div>
+                          <small class="text-muted">{{ appt.patient_email }}</small>
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <div class="btn-group btn-group-sm" role="group">
-                        <button v-if="appt.status === 'booked'" class="btn btn-outline-success" @click="startAppointment(appt.id)">
-                          <i class="bi bi-play-circle"></i> Start
+                        <button 
+                          class="btn btn-sm btn-outline-info"
+                          @click="openHistory(appt.patient_id)"
+                          title="View History"
+                        >
+                          <i class="bi bi-file-medical me-1"></i>View
+                        </button>
+                        <button 
+                          class="btn btn-sm btn-outline-primary"
+                          @click="openUpdateHistoryForm(appt)"
+                          title="Update History"
+                        >
+                          <i class="bi bi-pencil-square me-1"></i>update
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      <div class="fw-semibold text-dark">{{ formatDate(appt.date) }}</div>
+                      <small class="text-muted">
+                        <i class="bi bi-clock me-1"></i>{{ appt.time }}
+                      </small>
+                    </td>
+                    <td>
+                      <span class="badge fs-6 fw-semibold" :class="getStatusBadge(appt.status)">
+                        {{ appt.status.replace('_', ' ').toUpperCase() }}
+                      </span>
+                    </td>
+                    <td class="pe-4">
+                      <div class="btn-group btn-group-sm" role="group">
+                    
+                        <button 
+                          v-if="appt.status === 'in_progress' || appt.status === 'booked'" 
+                          class="btn btn-success"
+                          @click="openTreatmentModal(appt)"
+                          title="Mark as Complete"
+                        >
+                          <i class="bi bi-check-circle me-1"></i>Mark as complete
                         </button>
                         
-                        <button v-if="appt.status === 'in_progress'" class="btn btn-success" @click="openTreatmentModal(appt)">
-                          <i class="bi bi-clipboard-pulse"></i> Treat/Complete
-                        </button>
-                        
-                        <button v-if="appt.status !== 'completed' && appt.status !== 'cancelled'" 
-                                class="btn btn-outline-danger" @click="cancelAppointment(appt.id)">
-                          <i class="bi bi-x-circle"></i>
-                        </button>
-
-                        <button class="btn btn-outline-primary" @click="viewPatientHistory(appt.patient_id)" 
-                                data-bs-toggle="modal" data-bs-target="#historyModal">
-                          <i class="bi bi-clock-history"></i> History
+                        <button 
+                          v-if="appt.status !== 'completed' && appt.status !== 'cancelled'" 
+                          class="btn btn-outline-danger"
+                          @click="cancelAppointment(appt.id)"
+                          title="Cancel Appointment"
+                        >
+                          <i class="bi bi-x-circle me-1"></i>Cancel
                         </button>
                       </div>
                     </td>
@@ -82,46 +132,94 @@
       </div>
     </div>
 
-    <div class="row mb-4">
-      <div class="col-lg-6">
-        <div class="card shadow-sm h-100">
-          <div class="card-header bg-white">
-            <h5 class="mb-0 text-success">Assigned Patients (Today)</h5>
-          </div>
-          <div class="card-body">
-            <div v-if="todayPatients.length === 0" class="text-center py-5 text-muted">
-              <i class="bi bi-people display-4"></i>
-              <p>No patients assigned today.</p>
+    <!-- Rest of your dashboard (Patients & Stats) - keep as is -->
+    <div class="row g-4 mb-4">
+      <!-- Assigned Patients -->
+      <div class="col-lg-7">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-header bg-white border-bottom py-3">
+            <div class="d-flex justify-content-between align-items-center">
+              <h5 class="mb-0 fw-bold text-success">
+                <i class="bi bi-people-fill me-2"></i>My Patients
+              </h5>
+              <span class="badge bg-success bg-opacity-10 text-success rounded-pill fs-6">
+                {{ assignedPatients.length }} Total
+              </span>
             </div>
-            <ul v-else class="list-group list-group-flush">
-              <li v-for="p in todayPatients" :key="p.id" class="list-group-item d-flex justify-content-between align-items-center">
-                <div>
-                  <strong>{{ p.name }}</strong><br>
-                  <small>{{ p.mobile }}</small>
+          </div>
+          <div class="card-body p-0">
+            <div style="max-height: 400px; overflow-y: auto;">
+              <div v-if="assignedPatients.length === 0" class="text-center py-5">
+                <i class="bi bi-people display-1 text-muted opacity-25"></i>
+                <p class="text-muted mt-3 mb-0">No patients assigned yet.</p>
+              </div>
+
+              <div v-else class="list-group list-group-flush">
+                <div 
+                  v-for="p in assignedPatients" 
+                  :key="p.id" 
+                  class="list-group-item list-group-item-action border-0 border-bottom"
+                >
+                  <div class="row align-items-center g-3 py-2">
+                    <div class="col-auto">
+                      <div class="bg-success bg-opacity-10 rounded-circle p-3">
+                        <i class="bi bi-person-fill text-success fs-4"></i>
+                      </div>
+                    </div>
+                    <div class="col">
+                      <h6 class="mb-1 fw-bold text-dark">{{ p.name }}</h6>
+                      <div class="d-flex flex-wrap gap-3 mt-1">
+                        <small class="text-muted">
+                          <i class="bi bi-envelope-fill me-1 text-primary"></i>{{ p.email }}
+                        </small>
+                        <small class="text-muted">
+                          <i class="bi bi-phone-fill me-1 text-success"></i>{{ p.mobile }}
+                        </small>
+                      </div>
+                    </div>
+                    <div class="col-auto">
+                      <button 
+                        @click="openHistory(p.id)" 
+                        class="btn btn-outline-info"
+                      >
+                        <i class="bi bi-file-medical-fill me-2"></i>view
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <button class="btn btn-sm btn-outline-primary" @click="viewPatientHistory(p.id)" data-bs-toggle="modal" data-bs-target="#historyModal">
-                  View History
-                </button>
-              </li>
-            </ul>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="col-lg-6">
-        <div class="card shadow-sm h-100">
-          <div class="card-header bg-white">
-            <h5 class="mb-0 text-success">Quick Stats</h5>
+      <!-- Quick Stats (keep as is) -->
+      <div class="col-lg-5">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-header bg-white border-bottom py-3">
+            <h5 class="mb-0 fw-bold text-primary">
+              <i class="bi bi-graph-up me-2"></i>Quick Stats
+            </h5>
           </div>
-          <div class="card-body text-center py-5">
-            <div class="row text-center">
+          <div class="card-body">
+            <div class="row g-4 text-center">
               <div class="col-6">
-                <h2 class="text-primary fw-bold">{{ totalAppointments }}</h2>
-                <p class="text-muted">Total Appts</p>
+                <div class="card border-0 bg-primary bg-opacity-10 h-100">
+                  <div class="card-body py-4">
+                    <i class="bi bi-calendar-check-fill text-primary fs-1 mb-3 d-block"></i>
+                    <h2 class="text-primary fw-bold mb-2">{{ totalAppointments }}</h2>
+                    <p class="text-muted mb-0 fw-semibold">Total Appointments</p>
+                  </div>
+                </div>
               </div>
               <div class="col-6">
-                <h2 class="text-success fw-bold">{{ completedToday }}</h2>
-                <p class="text-muted">Completed Today</p>
+                <div class="card border-0 bg-success bg-opacity-10 h-100">
+                  <div class="card-body py-4">
+                    <i class="bi bi-check-circle-fill text-success fs-1 mb-3 d-block"></i>
+                    <h2 class="text-success fw-bold mb-2">{{ completedToday }}</h2>
+                    <p class="text-muted mb-0 fw-semibold">Completed Today</p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -129,142 +227,185 @@
       </div>
     </div>
 
+    <!-- Modals -->
     <DoctorAvailabilityModal ref="availabilityModal" @availability-updated="fetchDashboard" />
-
+    
+    <!-- Treatment Modal (keep as is) -->
     <div class="modal fade" id="treatmentModal" tabindex="-1" ref="treatmentModalRef">
-      <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-          <div class="modal-header bg-success text-white">
-            <h5 class="modal-title">Complete Treatment</h5>
+      <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+          <div class="modal-header bg-success text-white border-0">
+            <div>
+              <h5 class="modal-title fw-bold mb-1">
+                <i class="bi bi-clipboard-pulse me-2"></i>Complete Treatment
+              </h5>
+              <p class="mb-0 small opacity-75">Add diagnosis and prescription</p>
+            </div>
             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body p-4">
             <form @submit.prevent="saveTreatment">
-              <div class="mb-3">
-                <label class="form-label fw-bold">Diagnosis</label>
-                <input v-model="treatmentForm.diagnosis" type="text" class="form-control" required placeholder="e.g. Viral Fever">
+              <div class="mb-4">
+                <label class="form-label fw-bold">
+                  <i class="bi bi-heart-pulse me-2 text-danger"></i>Diagnosis *
+                </label>
+                <input 
+                  v-model="treatmentForm.diagnosis" 
+                  type="text" 
+                  class="form-control form-control-lg" 
+                  required 
+                  placeholder="e.g., Viral Fever, Hypertension"
+                >
               </div>
-              <div class="mb-3">
-                <label class="form-label fw-bold">Prescription</label>
-                <textarea v-model="treatmentForm.prescription" class="form-control" rows="3" required placeholder="e.g. Paracetamol 500mg BID"></textarea>
+              
+              <div class="mb-4">
+                <label class="form-label fw-bold">
+                  <i class="bi bi-capsule me-2 text-primary"></i>Prescription *
+                </label>
+                <textarea 
+                  v-model="treatmentForm.prescription" 
+                  class="form-control form-control-lg" 
+                  rows="4" 
+                  required 
+                  placeholder="e.g., Paracetamol 500mg - 1 tablet twice daily after meals"
+                ></textarea>
               </div>
+              
               <div class="mb-3">
-                <label class="form-label fw-bold">Additional Notes</label>
-                <textarea v-model="treatmentForm.notes" class="form-control" rows="2"></textarea>
+                <label class="form-label fw-bold">
+                  <i class="bi bi-journal-text me-2 text-secondary"></i>Additional Notes
+                </label>
+                <textarea 
+                  v-model="treatmentForm.notes" 
+                  class="form-control" 
+                  rows="3"
+                  placeholder="Follow-up recommendations, lifestyle changes, etc."
+                ></textarea>
               </div>
             </form>
           </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-            <button type="button" class="btn btn-success" @click="saveTreatment">Complete & Save</button>
+          <div class="modal-footer border-0 bg-light">
+            <button type="button" class="btn btn-outline-secondary px-4" data-bs-dismiss="modal">
+              <i class="bi bi-x-lg me-2"></i>Cancel
+            </button>
+            <button type="button" class="btn btn-success px-5 shadow-sm" @click="saveTreatment">
+              <i class="bi bi-check-circle me-2"></i>Complete & Save
+            </button>
           </div>
         </div>
       </div>
     </div>
 
+    <!-- Patient History Modal (READ-ONLY) -->
     <div class="modal fade" id="historyModal" tabindex="-1">
-      <div class="modal-dialog modal-lg modal-dialog-scrollable">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title">Patient History</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+          <div class="modal-header border-bottom-0 pb-0">
+            <h3 class="modal-title">Patient History</h3>
+            <button
+              type="button"
+              class="btn btn-outline-primary px-4 rounded-pill"
+              data-bs-dismiss="modal"
+            >
+              back
+            </button>
           </div>
-          <div class="modal-body">
-            <div v-if="selectedPatientHistory.length === 0" class="text-center text-muted">
-              No previous medical records found.
-            </div>
-            <div v-else class="list-group">
-              <div v-for="record in selectedPatientHistory" :key="record.id" class="list-group-item">
-                <div class="d-flex w-100 justify-content-between">
-                  <h6 class="mb-1 text-primary">{{ record.diagnosis }}</h6>
-                  <small>{{ formatDate(record.date) }}</small>
-                </div>
-                <p class="mb-1"><strong>Rx:</strong> {{ record.prescription }}</p>
-                <small class="text-muted">Dr. {{ record.doctor_name }}</small>
-              </div>
-            </div>
+          <div class="modal-body pt-2">
+            <PatientHistory
+              v-if="selectedPatientId"
+              role="doctor"
+              :patientId="selectedPatientId"
+              :showBack="false"
+            />
           </div>
         </div>
       </div>
     </div>
 
+    <!-- Update Patient History Form Modal -->
+    <UpdatePatientHistoryForm 
+      ref="updateHistoryForm" 
+      @history-updated="handleHistoryUpdated"
+    />
   </div>
 </template>
 
 <script>
 import { Modal } from 'bootstrap';
-import DoctorAvailabilityModal from './DoctorAvailabilityModal.vue'; // Ensure path matches your file structure
+import DoctorAvailabilityModal from './DoctorAvailabilityModal.vue';
+import PatientHistory from './PatientHistory.vue';
+import UpdatePatientHistoryForm from './UpdatePatientHistoryForm.vue';
 
 export default {
   name: 'DoctorDashboard',
   components: {
-    DoctorAvailabilityModal
+    DoctorAvailabilityModal,
+    PatientHistory,
+    UpdatePatientHistoryForm
   },
   data() {
     return {
       upcomingAppointments: [],
-      todayPatients: [],
-      selectedPatientHistory: [],
+      assignedPatients: [],
       currentDoctorName: '',
       totalAppointments: 0,
       completedToday: 0,
-      
-      // Treatment Logic
       currentAppointmentId: null,
       treatmentForm: { diagnosis: '', prescription: '', notes: '' },
       treatmentModalInstance: null,
+      selectedPatientId: null,
+      historyModalInstance: null
     };
   },
   async mounted() {
     this.treatmentModalInstance = new Modal(this.$refs.treatmentModalRef);
+    this.historyModalInstance = new Modal(document.getElementById('historyModal'));
     await this.fetchDashboard();
     this.fetchDoctorName();
   },
   methods: {
-    // === Modal Controllers ===
     openAvailabilityModal() {
-      // Calls the method inside the Child Component
       this.$refs.availabilityModal.open(); 
     },
 
     openTreatmentModal(appt) {
       this.currentAppointmentId = appt.id;
-      // Reset form
       this.treatmentForm = { diagnosis: '', prescription: '', notes: '' };
       this.treatmentModalInstance.show();
     },
 
-    // === API Calls ===
+    openUpdateHistoryForm(appt) {
+      this.$refs.updateHistoryForm.open(appt);
+    },
+
+    handleHistoryUpdated() {
+      this.fetchDashboard();
+    },
+
     async fetchDashboard() {
       try {
-        // Using Promise.all for parallel fetching
-        const [apptRes, todayRes] = await Promise.all([
+        const [apptRes, patientsRes] = await Promise.all([
           this.$axios.get('/api/doctor/dashboard'),
-          this.$axios.get('/api/doctor/today-patients')
+          this.$axios.get('/api/doctor/patients')
         ]);
 
-
         this.upcomingAppointments = apptRes.data;
-        this.todayPatients = todayRes.data;
+        this.assignedPatients = patientsRes.data;
         
-        // Calculate Stats locally
         this.totalAppointments = this.upcomingAppointments.length;
         const todayStr = new Date().toISOString().split('T')[0];
         this.completedToday = this.upcomingAppointments.filter(
           a => a.status === 'completed' && a.date.includes(todayStr)
         ).length;
-
       } catch (err) {
-        console.error("Dashboard Load Error:", err);
+        console.error('Dashboard Load Error:', err);
       }
     },
 
     async fetchDoctorName() {
-      // Fallback to Vuex store name if API fails or to avoid extra call
       this.currentDoctorName = this.$store.state.user?.name || 'Doctor';
     },
 
-    // === Actions ===
     async startAppointment(id) {
       try {
         await this.$axios.put(`/api/doctor/appointment/${id}/status`, { status: 'in_progress' });
@@ -285,49 +426,42 @@ export default {
     },
 
     async saveTreatment() {
-        if (!this.treatmentForm.diagnosis || !this.treatmentForm.prescription) {
-            alert("Diagnosis and Prescription are required.");
-            return;
-        }
+      if (!this.treatmentForm.diagnosis || !this.treatmentForm.prescription) {
+        alert('Diagnosis and Prescription are required.');
+        return;
+      }
 
-        try {
-            // 1. Save Treatment
-            await this.$axios.post(`/api/doctor/appointment/${this.currentAppointmentId}/treatment`, {
-                diagnosis: this.treatmentForm.diagnosis,
-                prescription: this.treatmentForm.prescription,
-                notes: this.treatmentForm.notes
-            });
-
-            // 2. Mark Appointment as Completed
-            await this.$axios.put(`/api/doctor/appointment/${this.currentAppointmentId}/status`, 
-                { status: 'completed' }
-            );
-
-            this.treatmentModalInstance.hide();
-            this.fetchDashboard();
-            alert('Treatment saved and appointment completed!');
-        } catch (err) {
-            console.error(err);
-            alert('Failed to save treatment.');
-        }
-    },
-
-    async viewPatientHistory(patientId) {
       try {
-        const res = await this.$axios.get(`/api/doctor/patient/${patientId}/history`);
-        this.selectedPatientHistory = res.data;
+        await this.$axios.post(`/api/doctor/appointment/${this.currentAppointmentId}/treatment`, {
+          diagnosis: this.treatmentForm.diagnosis,
+          prescription: this.treatmentForm.prescription,
+          notes: this.treatmentForm.notes
+        });
+
+        await this.$axios.put(`/api/doctor/appointment/${this.currentAppointmentId}/status`, 
+          { status: 'completed' }
+        );
+
+        this.treatmentModalInstance.hide();
+        this.fetchDashboard();
+        alert('Treatment saved and appointment completed!');
       } catch (err) {
         console.error(err);
-        this.selectedPatientHistory = [];
+        alert('Failed to save treatment.');
       }
     },
 
-    // === Helpers ===
-    formatDate(dateStr) {
-        if(!dateStr) return '';
-        const date = new Date(dateStr);
-        return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    openHistory(patientId) {
+      this.selectedPatientId = patientId;
+      this.historyModalInstance.show();
     },
+
+    formatDate(dateStr) {
+      if (!dateStr) return '';
+      const date = new Date(dateStr);
+      return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    },
+    
     getStatusBadge(status) {
       const map = {
         booked: 'bg-primary',
@@ -342,10 +476,5 @@ export default {
 </script>
 
 <style scoped>
-.btn-lg { padding: 0.75rem 1.5rem; font-weight: 600; }
-.card { border-radius: 12px; }
-.badge { font-size: 0.8rem; padding: 0.5em 1em; }
-.table-hover tbody tr:hover {
-    background-color: #f8f9fa;
-}
+/* Minimal CSS - Bootstrap only */
 </style>

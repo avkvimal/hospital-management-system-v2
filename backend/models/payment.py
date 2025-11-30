@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from controllers.extensions import db
+from controllers.extensions import db, cache
 
 class Payment(db.Model):
     """Payment model for appointment billing"""
