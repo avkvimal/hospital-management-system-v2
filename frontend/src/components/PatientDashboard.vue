@@ -256,8 +256,27 @@
             </div>
             <div v-else class="table-responsive">
               <!-- Table remains same but inherits better styling -->
-              <table class="table table-hover align-middle">
-                <!-- table content same -->
+              <table class="table table-hover">
+                <thead class="table-light">
+                  <tr>
+                    <th>Date</th>
+                    <th>Doctor</th>
+                    <th>Status</th>
+                    <th>Diagnosis</th>
+                    <th>Prescription</th>
+                    <th>Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in history" :key="item.id">
+                    <td>{{ item.date }} {{ item.time }}</td>
+                    <td>{{ item.doctor }}</td>
+                    <td><span class="badge" :class="getStatusBadge(item.status)">{{ capitalize(item.status) }}</span></td>
+                    <td>{{ item.diagnosis }}</td>
+                    <td>{{ item.prescription }}</td>
+                    <td><small>{{ item.notes }}</small></td>
+                  </tr>
+                </tbody>
               </table>
               <div class="text-end mt-3">
                 <button class="btn btn-outline-success" @click="exportHistory">
