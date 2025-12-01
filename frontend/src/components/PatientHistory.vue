@@ -258,8 +258,30 @@ export default {
   },
 
   mounted() {
+    // initial load for cases where props are already set
     this.fetchHistory();
-  }
+  },
+
+  watch: {
+    patientId: {
+      immediate: true,
+      handler(newVal) {
+        // for doctor/admin views
+        if (newVal && (this.role === 'doctor' || this.role === 'admin')) {
+          this.fetchHistory();
+        }
+      }
+    },
+    role(newRole) {
+      // if role changes (e.g. same component reused), refetch
+      if (newRole === 'patient') {
+        this.fetchHistory();
+      } else if (newRole === 'doctor' || newRole === 'admin') {
+        if (this.patientId) this.fetchHistory();
+      }
+    }
+  },
+
 };
 </script>
 

@@ -273,7 +273,6 @@ def search_patients(current_user):
 @role_required('admin')
 def get_patient_history(current_user, patient_id):
     appts = Appointment.query.filter_by(patient_id=patient_id).order_by(Appointment.appointment_datetime.desc()).all()
-    
     history = []
     visit_counter = len(appts)
     for appt in appts:
@@ -283,17 +282,56 @@ def get_patient_history(current_user, patient_id):
         medicines = 'Pending'
         tests_done = 'None'
         visit_type = 'In-person'
+        doctor = appt.doctor.user.name
 
         if treatment:
             diagnosis = treatment.diagnosis
-            prescription = treatment.prescription
-            medicines = treatment.prescription 
+            prescription = treatment.notes
+            medicines = treatment.prescription
             
-            notes = treatment.notes or ""
-            if "ECG" in notes:
-                tests_done = "ECG"
-            if "Blood" in notes:
-                tests_done = "Blood Test"
+            test_keywords = {
+                "ECG": "ECG",
+                "Blood": "Blood Test",
+                "infection": "Blood Test",
+                "X-ray": "X-ray",
+                "MRI": "MRI",
+                "Cardiac": "ECG",
+                "Coronary Artery Disease": "Coronary Angiogram",
+                "Arrhythmia": "ECG (Electrocardiogram)",
+                "Heart Failure": "Echocardiogram",
+                "Myocardial Infarction": "Troponin Blood Test",
+                "Deep Vein Thrombosis": "Doppler Ultrasound",
+                "Epilepsy": "EEG (Electroencephalogram)",
+                "Stroke": "CT Scan (Head)",
+                "Meningitis": "Lumbar Puncture",
+                "Multiple Sclerosis": "MRI (Brain/Spine)",
+                "Neuropathy": "Nerve Conduction Velocity Test",
+                "Breast Cancer": "Mammogram & Biopsy",
+                "Colorectal Cancer": "Colonoscopy",
+                "Leukemia": "Bone Marrow Aspiration",
+                "Lung Cancer": "Bronchoscopy",
+                "Prostate Cancer": "PSA Blood Test",
+                "Melanoma": "Skin Biopsy",
+                "Contact Dermatitis": "Patch Test",
+                "Fungal Infection": "KOH Preparation",
+                "Psoriasis": "Dermoscopy",
+                "Scabies": "Skin Scraping Microscopy",
+                "Bone Fracture": "X-Ray",
+                "ACL Tear": "MRI",
+                "Carpal Tunnel Syndrome": "Electromyography (EMG)",
+                "Osteoporosis": "DEXA Scan",
+                "Rotator Cuff Tear": "Ultrasound",
+                "Strep Throat": "Rapid Antigen Detection Test (RADT)",
+                "Asthma": "Spirometry",
+                "Urinary Tract Infection": "Urine Culture",
+                "Otitis Media": "Pneumatic Otoscopy",
+                "RSV": "RSV Antigen Test"
+            }
+
+            for keyword, test_name in test_keywords.items():
+                if keyword in treatment.notes or treatment.diagnosis:
+                    tests_done = test_name
+                    break
         
         history.append({
             'visit_no': visit_counter,
@@ -303,7 +341,8 @@ def get_patient_history(current_user, patient_id):
             'diagnosis': diagnosis,
             'prescription': prescription,
             'medicines': medicines,
-            'status': appt.status
+            'status': appt.status,
+            'doctor': doctor
         })
         visit_counter -= 1
     

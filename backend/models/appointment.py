@@ -166,7 +166,7 @@ class Appointment(db.Model):
                     break
 
         if not target_slot:
-            print(f"⚠️ Warning: Could not find slot string '{self.original_slot}' to remove.")
+            print(f"Warning: Could not find slot string '{self.original_slot}' to remove.")
             return True  # Booking succeeds, but slot not closed (rare)
 
         # Update original_slot to match DB exactly

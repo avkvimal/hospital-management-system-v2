@@ -1,5 +1,6 @@
 <template>
   <div class="container-fluid py-4 bg-light min-vh-100">
+
     <!-- Header Section (keep as is) -->
     <div class="row mb-4">
       <div class="col-12">
@@ -16,9 +17,9 @@
                 <button class="btn btn-light btn-lg shadow-sm" @click="openAvailabilityModal">
                   <i class="bi bi-calendar-check me-2"></i>Set Availability
                 </button>
-                <router-link to="/patient-history" class="btn btn-outline-light btn-lg">
+                <button class="btn btn-outline-light btn-lg" @click="openMyHistory">
                   <i class="bi bi-journal-medical me-2"></i>My History
-                </router-link>
+                </button>
               </div>
             </div>
           </div>
@@ -76,7 +77,7 @@
                       <div class="btn-group btn-group-sm" role="group">
                         <button 
                           class="btn btn-sm btn-outline-info"
-                          @click="openHistory(appt.patient_id)"
+                          @click="openHistory(appt.patient_id, appt.patient_name)"
                           title="View History"
                         >
                           <i class="bi bi-file-medical me-1"></i>View
@@ -86,7 +87,7 @@
                           @click="openUpdateHistoryForm(appt)"
                           title="Update History"
                         >
-                          <i class="bi bi-pencil-square me-1"></i>update
+                          <i class="bi bi-pencil-square me-1"></i>Update
                         </button>
                       </div>
                     </td>
@@ -107,7 +108,7 @@
                         <button 
                           v-if="appt.status === 'in_progress' || appt.status === 'booked'" 
                           class="btn btn-success"
-                          @click="openTreatmentModal(appt)"
+                          @click="handleMarkComplete(appt)"
                           title="Mark as Complete"
                         >
                           <i class="bi bi-check-circle me-1"></i>Mark as complete
@@ -167,7 +168,7 @@
                       </div>
                     </div>
                     <div class="col">
-                      <h6 class="mb-1 fw-bold text-dark">{{ p.name }}</h6>
+                      <h6 class="mb-1 fw-bold text-dark">{{ p.name}}</h6>
                       <div class="d-flex flex-wrap gap-3 mt-1">
                         <small class="text-muted">
                           <i class="bi bi-envelope-fill me-1 text-primary"></i>{{ p.email }}
@@ -179,10 +180,10 @@
                     </div>
                     <div class="col-auto">
                       <button 
-                        @click="openHistory(p.id)" 
+                        @click="openHistory(p.id, p.name)" 
                         class="btn btn-outline-info"
                       >
-                        <i class="bi bi-file-medical-fill me-2"></i>view
+                        <i class="bi bi-file-medical-fill me-2"></i>View History
                       </button>
                     </div>
                   </div>
@@ -299,7 +300,7 @@
     <!-- Patient History Modal (READ-ONLY) -->
     <div class="modal fade" id="historyModal" tabindex="-1">
       <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
-        <div class="modal-content border-0 shadow-lg">
+        <div class="modal-content border-0">
           <div class="modal-header border-bottom-0 pb-0">
             <h3 class="modal-title">Patient History</h3>
             <button
@@ -307,7 +308,7 @@
               class="btn btn-outline-primary px-4 rounded-pill"
               data-bs-dismiss="modal"
             >
-              back
+              Back
             </button>
           </div>
           <div class="modal-body pt-2">
@@ -321,12 +322,13 @@
         </div>
       </div>
     </div>
-
     <!-- Update Patient History Form Modal -->
     <UpdatePatientHistoryForm 
       ref="updateHistoryForm" 
       @history-updated="handleHistoryUpdated"
     />
+    <!-- Doctor History Modal -->
+    <DoctorHistory ref="doctorHistory" />
   </div>
 </template>
 
@@ -335,13 +337,15 @@ import { Modal } from 'bootstrap';
 import DoctorAvailabilityModal from './DoctorAvailabilityModal.vue';
 import PatientHistory from './PatientHistory.vue';
 import UpdatePatientHistoryForm from './UpdatePatientHistoryForm.vue';
+import DoctorHistory from './DoctorHistory.vue';
 
 export default {
   name: 'DoctorDashboard',
   components: {
     DoctorAvailabilityModal,
     PatientHistory,
-    UpdatePatientHistoryForm
+    UpdatePatientHistoryForm,
+    DoctorHistory
   },
   data() {
     return {
@@ -354,12 +358,13 @@ export default {
       treatmentForm: { diagnosis: '', prescription: '', notes: '' },
       treatmentModalInstance: null,
       selectedPatientId: null,
-      historyModalInstance: null
+      historyModalInstance: null,
     };
   },
   async mounted() {
     this.treatmentModalInstance = new Modal(this.$refs.treatmentModalRef);
     this.historyModalInstance = new Modal(document.getElementById('historyModal'));
+    //this.myHistoryModalInstance = new Modal(this.$refs.myHistoryModalRef);
     await this.fetchDashboard();
     this.fetchDoctorName();
   },
@@ -425,6 +430,31 @@ export default {
       }
     },
 
+    async handleMarkComplete(appt) {
+      try {
+        // 1. Check if there is at least one Treatment for this appointment
+        const res = await this.$axios.get(`/api/doctor/patient/${appt.patient_id}/history`);
+        const history = res.data || [];
+
+        const hasThisAppt = history.some(h => h.appointment_id === appt.id);
+
+        if (!hasThisAppt) {
+          alert('Please update patient history first using the "Update" button before marking as complete.');
+          return;
+        }
+
+        // 2. Only mark appointment as completed
+        await this.$axios.put(`/api/doctor/appointment/${appt.id}/status`, { status: 'completed' });
+
+        this.fetchDashboard();
+        alert('Appointment marked as completed.');
+
+      } catch (err) {
+        console.error('Error in mark complete:', err);
+        alert('Failed to mark appointment as complete.');
+      }
+    },
+
     async saveTreatment() {
       if (!this.treatmentForm.diagnosis || !this.treatmentForm.prescription) {
         alert('Diagnosis and Prescription are required.');
@@ -451,9 +481,17 @@ export default {
       }
     },
 
-    openHistory(patientId) {
+    openHistory(patientId, patientName) {
       this.selectedPatientId = patientId;
+      this.selectedPatientName = patientName || 'Patient';
+      if (!this.historyModalInstance) {
+        this.historyModalInstance = new Modal(document.getElementById('historyModal'));
+      }
       this.historyModalInstance.show();
+    },
+
+    openMyHistory() {
+      this.$refs.doctorHistory.open();
     },
 
     formatDate(dateStr) {

@@ -53,9 +53,9 @@ def seed_database():
         doctors_data = [
             ('doctor', 'Dr. John Doe', 'Cardiology', 'DOC-001', '9812345670', 1200.0, 22),
             ('dravkvimal', 'Dr. A V K Vimal', 'Neurology', 'DOC-002', '9823456781', 1500.0, 18),
-            ('drhouse', 'Dr. Gregory House', 'Oncology', 'DOC-003', '9834567892', 1800.0, 7),
-            ('drsmith', 'Dr. Emily Smith', 'Dermatology', 'DOC-004', '9845678903', 900.0, 6),
-            ('drbones', 'Dr. Leonard McCoy', 'Orthopedics', 'DOC-005', '9856789014', 1100.0, 9),
+            ('drtomo', 'Dr. Atsushi Tomohiro', 'Oncology', 'DOC-003', '9834567892', 1800.0, 7),
+            ('drben', 'Dr. Benjieming Morcux', 'Dermatology', 'DOC-004', '9845678903', 900.0, 6),
+            ('drren', 'Dr. A V K Ranjan', 'Orthopedics', 'DOC-005', '9856789014', 1100.0, 9),
             ('drzipp', 'Dr. Zipporah', 'Pediatrics', 'DOC-006', '9867890125', 800.0, 18),
         ]
 
@@ -187,8 +187,8 @@ def seed_database():
             if status == 'completed':
                 treatment = Treatment(
                     appointment_id=appt.id,
-                    diagnosis=f"Diagnosis: {'Cardiac evaluation' if doctor_idx == 0 else 'General consultation'}",
-                    prescription=f"Medication: {'Aspirin 100mg' if doctor_idx == 0 else 'Paracetamol 500mg'}",
+                    diagnosis=f"{'Cardiac evaluation' if doctor_idx == 0 else 'General consultation'}",
+                    prescription=f"{'Aspirin 100mg' if doctor_idx == 0 else 'Paracetamol 500mg'}",
                     notes=f"Patient condition stable. Follow-up in 30 days.",
                     treatment_date=appt_time.date(),
                     follow_up_required=True,

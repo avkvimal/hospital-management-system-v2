@@ -7,6 +7,7 @@ import RegisterForm from '@/components/RegisterForm.vue'
 import AdminDashboard from '@/components/AdminDashboard.vue'
 import DoctorDashboard from '@/components/DoctorDashboard.vue'
 import PatientDashboard from '@/components/PatientDashboard.vue'
+import DoctorHistory from '@/components/DoctorHistory.vue';
 
 // Define Routes
 const routes = [
@@ -51,6 +52,12 @@ const routes = [
   {
     path: '/:pathMatch(.*)*',
     redirect: '/login'
+  },
+
+  {
+    path: '/doctor/history',
+    name: 'DoctorHistory',
+    component: DoctorHistory
   }
 ]
 

@@ -218,7 +218,7 @@ def assigned_patients():
         patient_user = appt.patient_profile.user if appt.patient_profile else None
         if patient_user:
             unique_patients[patient_user.id] = {
-                "id": patient_user.id,
+                "id": appt.patient_id,
                 "name": patient_user.name,
                 "email": patient_user.email,
                 "mobile": patient_user.mobile
@@ -230,22 +230,81 @@ def assigned_patients():
 @doctor_bp.route('/api/doctor/patient/<int:patient_id>/history', methods=['GET'])
 @doctor_required
 def patient_history(patient_id):
-    # Fetch all appointments for this patient
-    appts = Appointment.query.filter_by(patient_id=patient_id)\
-        .order_by(Appointment.appointment_datetime.desc()).all()
-    
-    results = []
+    appts = Appointment.query.filter_by(patient_id=patient_id).order_by(Appointment.appointment_datetime.desc()).all()
+    history = []
+    visit_counter = len(appts)
     for appt in appts:
         treatment = appt.treatments[0] if appt.treatments else None
+        diagnosis = 'Pending'
+        prescription = 'Pending'
+        medicines = 'Pending'
+        tests_done = 'None'
+        visit_type = 'In-person'
+        doctor = "Yourself"
 
-        results.append({
-            'appointment_id': appt.id,
-            'date': appt.appointment_datetime.strftime('%Y-%m-%d'),
+        if treatment:
+            diagnosis = treatment.diagnosis
+            prescription = treatment.notes
+            medicines = treatment.prescription
+            
+            test_keywords = {
+                "ECG": "ECG",
+                "Blood": "Blood Test",
+                "infection": "Blood Test",
+                "X-ray": "X-ray",
+                "MRI": "MRI",
+                "Cardiac": "ECG",
+                "Coronary Artery Disease": "Coronary Angiogram",
+                "Arrhythmia": "ECG (Electrocardiogram)",
+                "Heart Failure": "Echocardiogram",
+                "Myocardial Infarction": "Troponin Blood Test",
+                "Deep Vein Thrombosis": "Doppler Ultrasound",
+                "Epilepsy": "EEG (Electroencephalogram)",
+                "Stroke": "CT Scan (Head)",
+                "Meningitis": "Lumbar Puncture",
+                "Multiple Sclerosis": "MRI (Brain/Spine)",
+                "Neuropathy": "Nerve Conduction Velocity Test",
+                "Breast Cancer": "Mammogram & Biopsy",
+                "Colorectal Cancer": "Colonoscopy",
+                "Leukemia": "Bone Marrow Aspiration",
+                "Lung Cancer": "Bronchoscopy",
+                "Prostate Cancer": "PSA Blood Test",
+                "Melanoma": "Skin Biopsy",
+                "Contact Dermatitis": "Patch Test",
+                "Fungal Infection": "KOH Preparation",
+                "Psoriasis": "Dermoscopy",
+                "Scabies": "Skin Scraping Microscopy",
+                "Bone Fracture": "X-Ray",
+                "ACL Tear": "MRI",
+                "Carpal Tunnel Syndrome": "Electromyography (EMG)",
+                "Osteoporosis": "DEXA Scan",
+                "Rotator Cuff Tear": "Ultrasound",
+                "Strep Throat": "Rapid Antigen Detection Test (RADT)",
+                "Asthma": "Spirometry",
+                "Urinary Tract Infection": "Urine Culture",
+                "Otitis Media": "Pneumatic Otoscopy",
+                "RSV": "RSV Antigen Test"
+            }
+
+            for keyword, test_name in test_keywords.items():
+                if keyword in treatment.notes or treatment.diagnosis:
+                    tests_done = test_name
+                    break
+        
+        history.append({
+            'visit_no': visit_counter,
+            'visit_type': visit_type,
+            'tests_done': tests_done,
+            'date': appt.appointment_datetime.strftime("%Y-%m-%d"),
+            'diagnosis': diagnosis,
+            'prescription': prescription,
+            'medicines': medicines,
             'status': appt.status,
-            'diagnosis': treatment.diagnosis if treatment else 'No Diagnosis',
-            'prescription': treatment.prescription if treatment else '-'
+            'doctor': doctor
         })
-    return jsonify(results)
+        visit_counter -= 1
+    
+    return jsonify(history)
 
 # Doctor's Appointment History
 @doctor_bp.route('/api/doctor/history', methods=['GET'])

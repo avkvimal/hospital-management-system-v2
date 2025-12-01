@@ -37,7 +37,7 @@
         <!-- Header -->
         <div class="row mb-4">
           <div class="col-12">
-            <div class="card border-0 shadow-sm bg-primary text-white">
+            <div class="card border-0 shadow-sm bg-black text-white">
               <div class="card-body d-flex justify-content-between align-items-center flex-wrap">
                 <div>
                   <h2 class="mb-1">
@@ -77,7 +77,7 @@
             <div class="card text-dark bg-warning shadow-sm border-0 h-100">
               <div class="card-body">
                 <h5 class="card-title mb-3">
-                  <i class="bi bi-calendar-check me-2"></i>Total Appointments
+                  <i class="bi bi-calendar-check me-2"></i>Upcomming Appointments
                 </h5>
                 <p class="card-text fs-1 fw-bold">{{ stats.total_appointments }}</p>
               </div>
