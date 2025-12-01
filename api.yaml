@@ -1,0 +1,1082 @@
+openapi: 3.0.0
+info:
+  title: Leopardo HMS API
+  description: |
+    Comprehensive API for hospital management including authentication, appointments, 
+    doctor availability, patient records, and administrative functions.
+  version: 1.0.0
+  contact:
+    name: Leopardo HMS Support
+    email: support@hms.com
+
+servers:
+  - url: http://localhost:5000
+    description: Development server
+
+tags:
+  - name: Authentication
+    description: User authentication and registration
+  - name: Patient
+    description: Patient portal endpoints
+  - name: Doctor
+    description: Doctor portal endpoints
+  - name: Admin
+    description: Administrative endpoints
+  - name: Activities
+    description: Activity tracking and analytics
+
+paths:
+  
+  # AUTHENTICATION ENDPOINTS
+  
+  /api/login:
+    post:
+      tags:
+        - Authentication
+        - Activities
+      summary: Authenticate user and generate session
+      description: Validates credentials and returns JWT token for session management
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - username
+                - password
+              properties:
+                username:
+                  type: string
+                  example: "john_doe"
+                password:
+                  type: string
+                  format: password
+                  example: "SecurePass123"
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  msg:
+                    type: string
+                    example: "Login successful"
+                  token:
+                    type: string
+                    example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  role:
+                    type: string
+                    enum: [admin, doctor, patient]
+                    example: "patient"
+                  user_id:
+                    type: integer
+                    example: 42
+                  username:
+                    type: string
+                    example: "john_doe"
+                  name:
+                    type: string
+                    example: "John Doe"
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Account suspended
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  msg:
+                    type: string
+                    example: "Account has been suspended. Contact Admin."
+
+  /api/register:
+    post:
+      tags:
+        - Authentication
+      summary: Register new patient account
+      description: Creates new patient user with profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - username
+                - email
+                - password
+                - name
+                - mobile
+                - address
+                - pin_code
+              properties:
+                username:
+                  type: string
+                  example: "jane_smith"
+                email:
+                  type: string
+                  format: email
+                  example: "jane@example.com"
+                password:
+                  type: string
+                  format: password
+                  example: "SecurePass123"
+                  description: "Min 8 chars, 1 uppercase, 1 lowercase, 1 number"
+                name:
+                  type: string
+                  example: "Jane Smith"
+                mobile:
+                  type: string
+                  pattern: '^[6-9]\d{9}$'
+                  example: "9876543210"
+                address:
+                  type: string
+                  example: "123 Main St, Chennai"
+                pin_code:
+                  type: string
+                  example: "600001"
+                blood_group:
+                  type: string
+                  enum: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
+                  example: "O+"
+                emergency_contact:
+                  type: string
+                  example: "9123456789"
+                allergies:
+                  type: string
+                  example: "Penicillin"
+                insurance_provider:
+                  type: string
+                  example: "HealthCare Plus"
+      responses:
+        '201':
+          description: Registration successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  msg:
+                    type: string
+                    example: "Registration successful"
+                  token:
+                    type: string
+                  role:
+                    type: string
+                    example: "patient"
+                  user_id:
+                    type: integer
+        '409':
+          description: Username or email already exists
+        '400':
+          description: Validation error
+
+  
+  # PATIENT ENDPOINTS (ACTIVITIES)
+  
+  /api/patient/history:
+    get:
+      tags:
+        - Patient
+        - Activities
+      summary: Fetch logged activities for a user
+      description: Returns complete appointment and treatment history for authenticated patient
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: History retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                      example: 15
+                    code:
+                      type: string
+                      example: "APPT-20251201-A3F2"
+                    date:
+                      type: string
+                      format: date
+                      example: "2025-12-01"
+                    time:
+                      type: string
+                      example: "10:30"
+                    doctor:
+                      type: string
+                      example: "Dr. Rajesh Kumar"
+                    status:
+                      type: string
+                      enum: [booked, in_progress, completed, cancelled]
+                      example: "completed"
+                    diagnosis:
+                      type: string
+                      example: "Hypertension"
+                    prescription:
+                      type: string
+                      example: "Amlodipine 5mg once daily"
+                    notes:
+                      type: string
+                      example: "Follow up in 2 weeks"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/patient/doctor/{doctor_id}/book:
+    post:
+      tags:
+        - Patient
+        - Activities
+      summary: Add new activity entry (Book appointment)
+      description: Creates new appointment booking with selected doctor
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: doctor_id
+          required: true
+          schema:
+            type: integer
+          description: Doctor's ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - date
+                - slot
+                - reason
+              properties:
+                date:
+                  type: string
+                  format: date
+                  example: "2025-12-05"
+                slot:
+                  type: string
+                  example: "10:00 - 10:30"
+                  description: "Time slot in format 'HH:MM - HH:MM'"
+                reason:
+                  type: string
+                  example: "Regular checkup"
+      responses:
+        '201':
+          description: Appointment booked successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  msg:
+                    type: string
+                    example: "Appointment booked successfully"
+                  id:
+                    type: integer
+                    example: 123
+                  code:
+                    type: string
+                    example: "APPT-20251205-B7C4"
+        '409':
+          description: Slot unavailable or duplicate booking
+        '400':
+          description: Invalid date or slot format
+
+  /api/admin/departments/stats:
+    get:
+      tags:
+        - Admin
+        - Activities
+      summary: Return daily/weekly analytics summary
+      description: Provides appointment statistics grouped by department
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                      example: "Cardiology"
+                    appointment_count:
+                      type: integer
+                      example: 145
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  
+  # PATIENT ENDPOINTS
+  
+  /api/patient/dashboard:
+    get:
+      tags:
+        - Patient
+      summary: Patient dashboard overview
+      description: Returns departments list and upcoming appointments
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Dashboard data retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  departments:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                  appointments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AppointmentSummary'
+
+  /api/patient/doctors/search:
+    get:
+      tags:
+        - Patient
+      summary: Search available doctors
+      description: Search doctors by name, specialization, or department
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+          description: Search query
+        - in: query
+          name: department_id
+          schema:
+            type: integer
+          description: Filter by department
+      responses:
+        '200':
+          description: Doctors list retrieved
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DoctorInfo'
+
+  /api/patient/doctor/{doctor_id}/availability:
+    get:
+      tags:
+        - Patient
+      summary: Get doctor availability
+      description: Fetch available time slots for next 7 days
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: doctor_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Availability retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  availability:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        slots:
+                          type: array
+                          items:
+                            type: string
+                            example: "09:00 - 09:30"
+
+  /api/patient/appointment/{appointment_id}/cancel:
+    put:
+      tags:
+        - Patient
+      summary: Cancel appointment
+      description: Cancel an existing appointment and restore slot
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: appointment_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Appointment cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  msg:
+                    type: string
+                    example: "Appointment cancelled successfully"
+
+  /api/patient/profile:
+    get:
+      tags:
+        - Patient
+      summary: Get patient profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Profile data retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientProfile'
+    put:
+      tags:
+        - Patient
+      summary: Update patient profile
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientProfile'
+      responses:
+        '200':
+          description: Profile updated
+
+  /api/patient/export-csv:
+    post:
+      tags:
+        - Patient
+      summary: Export patient history to CSV
+      description: Triggers async task to generate and email CSV report
+      security:
+        - BearerAuth: []
+      responses:
+        '202':
+          description: Export task started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  msg:
+                    type: string
+                    example: "Export started"
+                  task_id:
+                    type: string
+
+  
+  # DOCTOR ENDPOINTS
+  
+  /api/doctor/dashboard:
+    get:
+      tags:
+        - Doctor
+      summary: Doctor dashboard
+      description: Returns upcoming booked appointments
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Dashboard data
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AppointmentSummary'
+
+  /api/doctor/appointment/{appointment_id}/status:
+    put:
+      tags:
+        - Doctor
+      summary: Update appointment status
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: appointment_id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [in_progress, completed, cancelled]
+      responses:
+        '200':
+          description: Status updated
+
+  /api/doctor/appointment/{appointment_id}/treatment:
+    post:
+      tags:
+        - Doctor
+      summary: Add treatment record
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: appointment_id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreatmentRecord'
+      responses:
+        '201':
+          description: Treatment added
+    put:
+      tags:
+        - Doctor
+      summary: Update treatment record
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: appointment_id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreatmentRecord'
+      responses:
+        '200':
+          description: Treatment updated
+
+  /api/doctor/availability:
+    get:
+      tags:
+        - Doctor
+      summary: Get doctor's availability
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Availability schedule
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    date:
+                      type: string
+                      format: date
+                    slots:
+                      type: array
+                      items:
+                        type: string
+    post:
+      tags:
+        - Doctor
+      summary: Set availability schedule
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                availability:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      date:
+                        type: string
+                        format: date
+                      slots:
+                        type: array
+                        items:
+                          type: string
+      responses:
+        '200':
+          description: Availability updated
+
+  /api/doctor/patients:
+    get:
+      tags:
+        - Doctor
+      summary: Get assigned patients
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Patients list
+
+  /api/doctor/patient/{patient_id}/history:
+    get:
+      tags:
+        - Doctor
+      summary: View patient medical history
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: patient_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Patient history
+    post:
+      tags:
+        - Doctor
+      summary: Add patient history entry
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: patient_id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                diagnosis:
+                  type: string
+                prescription:
+                  type: string
+                medicines:
+                  type: string
+                tests_done:
+                  type: string
+                visit_type:
+                  type: string
+      responses:
+        '201':
+          description: History entry added
+
+  /api/doctor/history:
+    get:
+      tags:
+        - Doctor
+      summary: Doctor's appointment history
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Appointment history
+
+  /api/doctor/today-patients:
+    get:
+      tags:
+        - Doctor
+      summary: Today's scheduled patients
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Today's patients list
+
+  /api/doctor/profile:
+    get:
+      tags:
+        - Doctor
+      summary: Get doctor profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Doctor profile data
+
+  
+  # ADMIN ENDPOINTS
+  
+  /api/admin/dashboard:
+    get:
+      tags:
+        - Admin
+      summary: Admin dashboard statistics
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Dashboard statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_doctors:
+                    type: integer
+                  total_patients:
+                    type: integer
+                  total_appointments:
+                    type: integer
+
+  /api/admin/doctor:
+    post:
+      tags:
+        - Admin
+      summary: Add new doctor
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - username
+                - password
+                - name
+                - email
+                - mobile
+                - doctor_code
+                - specialization
+                - department_id
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                name:
+                  type: string
+                email:
+                  type: string
+                mobile:
+                  type: string
+                doctor_code:
+                  type: string
+                specialization:
+                  type: string
+                department_id:
+                  type: integer
+                consultation_fee:
+                  type: number
+                experience_years:
+                  type: integer
+                qualifications:
+                  type: string
+      responses:
+        '201':
+          description: Doctor added
+
+  /api/admin/doctor/{doctor_id}:
+    put:
+      tags:
+        - Admin
+      summary: Update doctor
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: doctor_id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Doctor updated
+    delete:
+      tags:
+        - Admin
+      summary: Remove doctor
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: doctor_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Doctor removed
+
+  /api/admin/doctors/search:
+    get:
+      tags:
+        - Admin
+      summary: Search doctors
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Doctors list
+
+  /api/admin/patient/{id}:
+    put:
+      tags:
+        - Admin
+      summary: Update patient
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Patient updated
+    delete:
+      tags:
+        - Admin
+      summary: Remove patient
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Patient removed
+
+  /api/admin/patients/search:
+    get:
+      tags:
+        - Admin
+      summary: Search patients
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Patients list
+
+  /api/admin/patient/{patient_id}/history:
+    get:
+      tags:
+        - Admin
+      summary: Get patient history
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: patient_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Patient history
+
+  /api/admin/appointments/history:
+    get:
+      tags:
+        - Admin
+      summary: All appointments history
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Appointments list
+
+  /api/admin/export/appointments/csv:
+    get:
+      tags:
+        - Admin
+      summary: Export appointments to CSV
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: CSV file
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+
+  /api/admin/user/{user_id}/blacklist:
+    put:
+      tags:
+        - Admin
+      summary: Toggle user blacklist status
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: user_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Blacklist status updated
+
+
+# COMPONENTS
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token obtained from /api/login
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        msg:
+          type: string
+        error:
+          type: string
+
+    AppointmentSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        patient_name:
+          type: string
+        doctor_name:
+          type: string
+        department:
+          type: string
+        date:
+          type: string
+          format: date
+        time:
+          type: string
+        status:
+          type: string
+          enum: [booked, in_progress, completed, cancelled]
+
+    DoctorInfo:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        specialization:
+          type: string
+        is_available:
+          type: boolean
+        consultation_fee:
+          type: number
+        total_available_slots:
+          type: integer
+
+    PatientProfile:
+      type: object
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+        mobile:
+          type: string
+        address:
+          type: string
+        pin_code:
+          type: string
+        blood_group:
+          type: string
+        emergency_contact:
+          type: string
+
+    TreatmentRecord:
+      type: object
+      properties:
+        diagnosis:
+          type: string
+        prescription:
+          type: string
+        notes:
+          type: string
+        follow_up_required:
+          type: boolean
+        follow_up_date:
+          type: string
+          format: date
+
+  responses:
+    UnauthorizedError:
+      description: Authentication token missing or invalid
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              msg:
+                type: string
+                example: "Missing token"
+
+    ForbiddenError:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              msg:
+                type: string
+                example: "Unauthorized access"
